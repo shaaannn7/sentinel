@@ -76,13 +76,39 @@ def test_api_rejects_non_eml_and_oversized_upload(tmp_path: Path, monkeypatch):
     app.dependency_overrides[get_db] = lambda: Session()
     monkeypatch.setattr("app.main.engine", test_engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
-    monkeypatch.setenv("MAX_UPLOAD_SIZE", "4")
+    monkeypatch.setattr("app.core.config.settings.MAX_UPLOAD_SIZE", 4)
     try:
         with TestClient(app) as client:
             invalid = client.post("/api/v1/investigations", files={"file": ("note.txt", b"test", "text/plain")})
             assert invalid.status_code == 400
             oversized = client.post("/api/v1/investigations", files={"file": ("mail.eml", b"12345", "message/rfc822")})
             assert oversized.status_code == 413
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_api_rejects_malformed_eml_without_persisting_artifact(tmp_path: Path, monkeypatch):
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(test_engine)
+    Session = sessionmaker(bind=test_engine, autocommit=False, autoflush=False)
+    app.dependency_overrides[get_db] = lambda: Session()
+    monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr(
+        "app.api.routes.investigations.parse_email",
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("malformed")),
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/investigations",
+                files={"file": ("broken.eml", b"\x00\x00\x00", "message/rfc822")},
+            )
+            assert response.status_code == 400
+            assert list(tmp_path.iterdir()) == []
     finally:
         app.dependency_overrides.clear()
 

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
 from app.api.routes import brain, health, investigations
-from app.core.config import settings
+from app.core.config import settings, validate_runtime_security
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.logging import setup_logging
 from app.db.base import Base
@@ -25,6 +25,7 @@ logger = logging.getLogger("sentinel.app")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_runtime_security()
     # Verify/create DB schema
     Base.metadata.create_all(bind=engine)
     logger.info("SENTINEL backend initialized successfully (score_version=%s)", settings.SCORE_VERSION)

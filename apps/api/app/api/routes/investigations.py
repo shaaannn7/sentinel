@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import logging
-import os
 import uuid
 from typing import Optional
 
@@ -37,6 +36,7 @@ from app.models.email_artifact import (
 )
 from app.models.investigation import Investigation
 from app.schemas.investigation import (
+    AIAuditSchema,
     InvestigationDetailResponse,
     InvestigationListResponse,
 )
@@ -74,7 +74,7 @@ async def create_investigation(
     if not file.filename or not file.filename.lower().endswith(".eml"):
         raise HTTPException(status_code=400, detail="Only .eml files are accepted")
 
-    max_size = int(os.getenv("MAX_UPLOAD_SIZE", str(settings.MAX_UPLOAD_SIZE)))
+    max_size = settings.MAX_UPLOAD_SIZE
     chunks: list[bytes] = []
     total_size = 0
     while chunk := await file.read(1024 * 1024):
@@ -89,7 +89,18 @@ async def create_investigation(
     if not contents:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
-    # 1. Safely store artifact and get SHA-256 + path
+    # 1. Parse before persistence so malformed uploads do not leave orphaned artifacts.
+    try:
+        parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
+    except Exception:
+        logger.exception("email_parse_failed request_id=%s", request.state.request_id)
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to parse the email artifact",
+            headers={"X-Request-ID": request.state.request_id},
+        )
+
+    # 2. Safely store artifact and get SHA-256 + path
     try:
         from app import main as app_main
         file_path, sha256, file_size = app_main.storage.store(file.filename, contents)
@@ -100,17 +111,6 @@ async def create_investigation(
         raise HTTPException(
             status_code=500,
             detail="Unable to store the email artifact",
-            headers={"X-Request-ID": request.state.request_id},
-        )
-
-    # 2. Parse email deterministically with bounds
-    try:
-        parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
-    except Exception:
-        logger.exception("email_parse_failed request_id=%s", request.state.request_id)
-        raise HTTPException(
-            status_code=400,
-            detail="Unable to parse the email artifact",
             headers={"X-Request-ID": request.state.request_id},
         )
 
@@ -259,7 +259,12 @@ async def get_ai_reports(
         AIAudit.investigation_id == investigation.id,
         AIAudit.output.is_not(None),
     ).order_by(AIAudit.created_at.asc()).all()
-    return {"investigation_id": investigation.id, "reports": audits}
+    # Return the validated public shape only; AIAudit.raw_output can contain
+    # sensitive email-derived prompt/response content and must not be exposed.
+    return {
+        "investigation_id": investigation.id,
+        "reports": [AIAuditSchema.model_validate(audit).model_dump(mode="json") for audit in audits],
+    }
 
 
 @router.post("/{investigation_id}/enrich")

@@ -53,3 +53,20 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def validate_runtime_security() -> None:
+    """Fail closed when a non-demo process has no usable authentication keys."""
+    if settings.DEMO_MODE:
+        return
+    configured_keys = (
+        settings.ADMIN_API_KEY,
+        settings.ANALYST_API_KEY,
+        settings.VIEWER_API_KEY,
+        settings.API_AUTH_KEY,
+    )
+    if not settings.AUTH_ENFORCE or not any(configured_keys):
+        raise RuntimeError(
+            "Production configuration requires DEMO_MODE=false, AUTH_ENFORCE=true, "
+            "and at least one non-empty API authentication key"
+        )

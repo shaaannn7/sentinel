@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
+from app.core.config import validate_runtime_security
 from app.core.auth import AuthUser, UserRole, require_viewer, require_analyst, require_admin
 from app.core.logging import SanitizingFilter
 from app.db.base import Base
@@ -279,3 +280,14 @@ def test_log_sanitizer_masks_secrets():
     assert "secret_token_123456789" not in record.msg
     assert "abcdef1234567890" not in record.msg
     assert "[REDACTED]" in record.msg
+
+
+def test_non_demo_configuration_fails_closed_without_auth_keys(monkeypatch):
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "AUTH_ENFORCE", False)
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", "")
+    monkeypatch.setattr(settings, "ANALYST_API_KEY", "")
+    monkeypatch.setattr(settings, "VIEWER_API_KEY", "")
+    monkeypatch.setattr(settings, "API_AUTH_KEY", "")
+    with pytest.raises(RuntimeError, match="Production configuration requires"):
+        validate_runtime_security()
