@@ -4,20 +4,20 @@
   "total_records": 12,
   "threat_senders": {
     "e380137de07fe29b": {
-      "count": 14,
-      "last_seen": "2026-10-04T07:15:05Z",
+      "count": 20,
+      "last_seen": "2026-10-10T22:22:57Z",
       "verdict": "MALICIOUS",
       "addr": "sender@example.com"
     },
     "a999cc80fd012c13": {
-      "count": 42,
-      "last_seen": "2026-10-04T07:15:06Z",
+      "count": 58,
+      "last_seen": "2026-10-10T22:22:59Z",
       "verdict": "MALICIOUS",
       "addr": "billing@paypal.com"
     },
     "c186072a3772fa1e": {
-      "count": 18,
-      "last_seen": "2026-10-04T07:15:06Z",
+      "count": 25,
+      "last_seen": "2026-10-10T22:22:58Z",
       "verdict": "MALICIOUS",
       "addr": "notice@paypa1-example.test"
     },
@@ -34,42 +34,42 @@
       "addr": "net@example.com"
     },
     "1ce2c125c595bc35": {
-      "count": 6,
-      "last_seen": "2026-10-04T07:15:07Z",
+      "count": 18,
+      "last_seen": "2026-10-10T22:23:00Z",
       "verdict": "PHISHING",
       "addr": "test@external.com"
     }
   },
   "threat_domains": {
     "example.com": {
-      "count": 16,
-      "last_seen": "2026-10-04T07:15:05Z",
+      "count": 22,
+      "last_seen": "2026-10-10T22:22:57Z",
       "verdict": "MALICIOUS"
     },
     "paypal.com": {
-      "count": 42,
-      "last_seen": "2026-10-04T07:15:06Z",
+      "count": 58,
+      "last_seen": "2026-10-10T22:22:59Z",
       "verdict": "MALICIOUS"
     },
     "paypa1-example.test": {
-      "count": 18,
-      "last_seen": "2026-10-04T07:15:06Z",
+      "count": 25,
+      "last_seen": "2026-10-10T22:22:58Z",
       "verdict": "MALICIOUS"
     },
     "external.com": {
-      "count": 6,
-      "last_seen": "2026-10-04T07:15:07Z",
+      "count": 18,
+      "last_seen": "2026-10-10T22:23:00Z",
       "verdict": "PHISHING"
     }
   },
   "threat_url_patterns": {
     "2c7803fa6dac8011": {
-      "count": 14,
-      "last_seen": "2026-10-04T07:15:05Z"
+      "count": 20,
+      "last_seen": "2026-10-10T22:22:57Z"
     },
     "164747ff1a5745d9": {
-      "count": 18,
-      "last_seen": "2026-10-04T07:15:06Z"
+      "count": 25,
+      "last_seen": "2026-10-10T22:22:58Z"
     }
   },
   "confirmed_safe": [],

@@ -76,6 +76,7 @@ _URL_SHORTENERS = frozenset({
 # Feature name registry
 # ---------------------------------------------------------------------------
 FEATURE_NAMES: List[str] = []
+FEATURE_SCHEMA_ID = "sentinel-80-v1"
 
 
 def _register(names: List[str]) -> List[str]:

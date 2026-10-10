@@ -51,6 +51,7 @@ MODEL_PATH = MODEL_DIR / "model.joblib"
 META_PATH  = MODEL_DIR / "model_meta.json"
 
 LABEL_NAMES = {0: "BENIGN", 1: "SUSPICIOUS", 2: "PHISHING", 3: "MALICIOUS"}
+MODEL_VERSION = "sentinel-brain-ml-v2"
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +129,14 @@ def train(
     Train the stacked ensemble on (X, y).
     Saves model + metadata and returns an evaluation report dict.
     """
+    from app.brain.features import FEATURE_NAMES
+    if X.ndim != 2 or X.shape[1] != len(FEATURE_NAMES):
+        raise ValueError("Training features do not match the SENTINEL feature schema")
+    if len(X) != len(y) or len(y) == 0:
+        raise ValueError("Training data must contain matching, non-empty X and y")
+    if set(np.unique(y).tolist()) != set(LABEL_NAMES):
+        raise ValueError("Training labels must be exactly the SENTINEL class mapping")
+
     logger.info("brain.ml.train: starting — samples=%d features=%d classes=%d",
                 len(y), X.shape[1], len(np.unique(y)))
     t0 = time.time()
@@ -159,9 +168,12 @@ def train(
 
     meta = {
         "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "model_version": MODEL_VERSION,
         "n_train": int(len(y_train)),
         "n_test": int(len(y_test)),
         "n_features": int(X.shape[1]),
+        "feature_schema": "sentinel-80-v1",
+        "random_seed": 42,
         "classes": LABEL_NAMES,
         "accuracy": float(report_dict["accuracy"]),
         "macro_f1": float(report_dict["macro avg"]["f1-score"]),
@@ -198,7 +210,7 @@ def train(
 class BrainClassifier:
     """
     Thread-safe singleton wrapper around the persisted ML model.
-    Auto-trains from synthetic data if no model exists.
+    Model loading is explicit: API startup must not create or replace artifacts.
     """
 
     _instance: Optional["BrainClassifier"] = None
@@ -207,7 +219,7 @@ class BrainClassifier:
         self._path = model_path
         self._pipe: Optional[Pipeline] = None
         self._meta: Dict[str, Any] = {}
-        self._load_or_train()
+        self._load()
 
     @classmethod
     def get(cls) -> "BrainClassifier":
@@ -215,54 +227,63 @@ class BrainClassifier:
             cls._instance = cls()
         return cls._instance
 
-    def _load_or_train(self) -> None:
-        if self._path.exists():
-            try:
-                # Security Check: Verify SHA-256 before untrusted deserialization
-                if META_PATH.exists():
-                    with open(META_PATH) as f:
-                        self._meta = json.load(f)
-                    expected_hash = self._meta.get("model_sha256")
-                    if not expected_hash:
-                        raise ValueError("Model metadata does not contain an integrity hash")
-                    actual_hash = hashlib.sha256(self._path.read_bytes()).hexdigest()
-                    if not secrets.compare_digest(actual_hash, expected_hash):
-                        raise ValueError(
-                            f"Model integrity check failed: expected {expected_hash[:16]}, got {actual_hash[:16]}"
-                        )
-                else:
-                    raise ValueError("Model metadata is missing")
-                self._pipe = joblib.load(self._path)
-                logger.info("brain.ml: loaded verified model from %s (acc=%.4f)",
-                            self._path, self._meta.get("accuracy", 0))
-                return
-            except Exception as exc:
-                logger.warning("brain.ml: model load/verification failed (%s) — retraining safely", exc)
-
-        # No model on disk or verification failed — auto-train from synthetic data
-        logger.info("brain.ml: generating synthetic dataset and training...")
-        from app.brain.training.data_generator import generate_dataset
-        X, y = generate_dataset(n_per_class=3000)
-        self._meta = train(X, y, verbose=True)
+    def _load(self) -> None:
+        meta_path = self._path.with_name("model_meta.json")
+        if not self._path.exists():
+            raise FileNotFoundError(f"ML model artifact is missing: {self._path}")
+        if not meta_path.exists():
+            raise ValueError(f"ML model metadata is missing: {meta_path}")
+        with open(meta_path) as f:
+            self._meta = json.load(f)
+        expected_hash = self._meta.get("model_sha256")
+        if not expected_hash:
+            raise ValueError("Model metadata does not contain an integrity hash")
+        actual_hash = hashlib.sha256(self._path.read_bytes()).hexdigest()
+        if not secrets.compare_digest(actual_hash, expected_hash):
+            raise ValueError(
+                f"Model integrity check failed: expected {expected_hash[:16]}, got {actual_hash[:16]}"
+            )
+        from app.brain.features import FEATURE_NAMES
+        if self._meta.get("n_features") != len(FEATURE_NAMES):
+            raise ValueError("Model feature count does not match the current feature schema")
+        if self._meta.get("feature_schema") not in (None, "sentinel-80-v1"):
+            raise ValueError("Model feature schema is incompatible with this SENTINEL version")
         self._pipe = joblib.load(self._path)
+        logger.info("brain.ml: loaded verified model from %s (acc=%.4f)",
+                    self._path, self._meta.get("accuracy", 0))
+
+    def _validate_input(self, X: np.ndarray) -> np.ndarray:
+        from app.brain.features import N_FEATURES
+        values = np.asarray(X)
+        if values.ndim != 2 or values.shape[1] != N_FEATURES:
+            raise ValueError(f"Expected feature matrix with shape (n, {N_FEATURES}), got {values.shape}")
+        if not np.isfinite(values).all():
+            raise ValueError("Feature matrix contains NaN or infinite values")
+        return values
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Return class labels for rows in X."""
-        assert self._pipe is not None
-        return self._pipe.predict(X)
+        if self._pipe is None:
+            raise RuntimeError("ML model is not loaded")
+        return self._pipe.predict(self._validate_input(X))
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Return class probability matrix, shape (n_samples, 4)."""
-        assert self._pipe is not None
-        return self._pipe.predict_proba(X)
+        if self._pipe is None:
+            raise RuntimeError("ML model is not loaded")
+        return self._pipe.predict_proba(self._validate_input(X))
 
     def predict_one(self, vec: np.ndarray) -> Dict[str, Any]:
         """
         Classify a single feature vector.
         Returns {label, label_name, confidence, probabilities}.
         """
-        assert self._pipe is not None
-        X = vec.reshape(1, -1)
+        if self._pipe is None:
+            raise RuntimeError("ML model is not loaded")
+        from app.brain.features import N_FEATURES
+        if np.asarray(vec).shape != (N_FEATURES,):
+            raise ValueError(f"Expected feature vector with shape ({N_FEATURES},), got {np.asarray(vec).shape}")
+        X = self._validate_input(np.asarray(vec).reshape(1, -1))
         label = int(self._pipe.predict(X)[0])
         proba = self._pipe.predict_proba(X)[0]
 
@@ -319,7 +340,7 @@ class BrainClassifier:
         from app.brain.training.data_generator import generate_dataset
         X, y = generate_dataset(n_per_class=n_per_class)
         result = train(X, y, verbose=True)
-        self._pipe = joblib.load(self._path)
+        self._load()
         self._meta = result
         BrainClassifier._instance = self
         return result

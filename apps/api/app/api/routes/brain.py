@@ -41,8 +41,17 @@ def get_brain_status(user: AuthUser = Depends(require_viewer)) -> Dict[str, Any]
     from app.brain.ml.classifier import BrainClassifier
     from app.brain.memory.store import MemoryStore
 
-    clf = BrainClassifier.get()
-    meta = clf.meta or {}
+    try:
+        clf = BrainClassifier.get()
+        meta = clf.meta or {}
+        model_loaded = clf._pipe is not None
+        model_error = None
+    except Exception as exc:
+        logger.error("brain_status_model_unavailable: %s", exc)
+        clf = None
+        meta = {}
+        model_loaded = False
+        model_error = "model unavailable; inspect server logs"
 
     memory = MemoryStore.get()
     mem_stats = memory.stats()
@@ -50,12 +59,13 @@ def get_brain_status(user: AuthUser = Depends(require_viewer)) -> Dict[str, Any]
     return {
         "version": "2.0",
         "architecture": "Stacked Ensemble (RandomForest + GradientBoosting + LogisticRegression)",
-        "model_loaded": clf._pipe is not None,
+        "model_loaded": model_loaded,
+        "model_error": model_error,
         "metrics": {
-            "accuracy": meta.get("accuracy", 0.9941),
-            "macro_f1": meta.get("macro_f1", 0.9916),
-            "n_train": meta.get("n_train", 7645),
-            "n_test": meta.get("n_test", 1350),
+            "accuracy": meta.get("accuracy"),
+            "macro_f1": meta.get("macro_f1"),
+            "n_train": meta.get("n_train", 0),
+            "n_test": meta.get("n_test", 0),
             "n_features": meta.get("n_features", 80),
             "trained_at": meta.get("trained_at", ""),
             "per_class": meta.get("per_class", {}),

@@ -26,6 +26,7 @@ Usage
 from __future__ import annotations
 
 import logging
+import hashlib
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -69,17 +70,10 @@ def build_real_dataset(
 
     size = corpus_size()
     if size["total"] < 100:
-        logger.warning(
-            "corpus_loader: only %d real emails cached — run download_corpus first. "
-            "Falling back to synthetic-only.", size["total"],
+        raise RuntimeError(
+            f"real corpus unavailable ({size['total']} cached emails); "
+            "run download_corpus before requesting real-data training"
         )
-        X_syn, y_syn = gen_synthetic(n_per_class=max_per_class, seed=seed)
-        return X_syn, y_syn, {
-            "source": "synthetic_only",
-            "n_real": 0,
-            "n_synthetic": len(y_syn),
-            "warning": "real corpus unavailable; threat classes are synthetic",
-        }
 
     rows_ham:  List[np.ndarray] = []
     rows_spam: List[np.ndarray] = []
@@ -133,6 +127,8 @@ def build_real_dataset(
     elapsed = time.perf_counter() - t0
     meta = {
         "source":            "mixed_real_synthetic",
+        "native_labels":     {"ham": "BENIGN", "spam": "SUSPICIOUS"},
+        "synthetic_labels":  {"phishing": "PHISHING", "malicious": "MALICIOUS"},
         "n_real_ham":        len(X_ham),
         "n_real_spam":       len(X_spam),
         "n_synthetic_phish": len(X_ph),
@@ -140,6 +136,10 @@ def build_real_dataset(
         "n_total":           len(X),
         "parse_errors":      errors,
         "elapsed_s":         round(elapsed, 1),
+        "corpus_sha256": hashlib.sha256(b"".join(
+            hashlib.sha256(raw).digest()
+            for _, raw in iter_emails()
+        )).hexdigest(),
     }
     logger.info(
         "corpus_loader: built dataset — ham=%d spam=%d phish=%d mal=%d  total=%d  errors=%d  %.1fs",

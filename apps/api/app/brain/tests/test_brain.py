@@ -210,7 +210,8 @@ class TestFeatureExtraction:
 class TestMLClassifier:
 
     @pytest.fixture(scope="class")
-    def clf(self):
+    @classmethod
+    def clf(cls):
         from app.brain.ml.classifier import BrainClassifier
         return BrainClassifier.get()
 
@@ -314,7 +315,8 @@ class TestMLClassifier:
 class TestRuleEngine:
 
     @pytest.fixture(scope="class")
-    def engine(self):
+    @classmethod
+    def engine(cls):
         from app.brain.rules.engine import AdvancedRuleEngine
         return AdvancedRuleEngine()
 
@@ -553,7 +555,8 @@ class TestThreatMemory:
 class TestEnsembleFusion:
 
     @pytest.fixture(scope="class")
-    def engine(self):
+    @classmethod
+    def engine(cls):
         from app.brain.ensemble.engine import EnsembleEngine
         return EnsembleEngine()
 
@@ -601,7 +604,8 @@ class TestEnsembleFusion:
 class TestBrainOrchestrator:
 
     @pytest.fixture(scope="class")
-    def fixture_results(self):
+    @classmethod
+    def fixture_results(cls):
         from app.brain.orchestrator import Brain
         from app.services.email_parser.parser import parse_email
         from app.services.scoring.engine import calculate
