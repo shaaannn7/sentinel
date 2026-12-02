@@ -1,6 +1,12 @@
 nameOverride: ""
 fullnameOverride: ""
 
+secrets:
+  # Set existingSecret to reference a pre-provisioned Secret containing:
+  # POSTGRES_PASSWORD, REDIS_PASSWORD, DATABASE_URL, REDIS_URL,
+  # ADMIN_API_KEY, ANALYST_API_KEY, VIEWER_API_KEY.
+  existingSecret: ""
+
 api:
   replicaCount: 2
   image:
@@ -10,13 +16,13 @@ api:
   service:
     type: ClusterIP
     port: 8000
+  secrets:
+    adminApiKey: ""
+    analystApiKey: ""
+    viewerApiKey: ""
   env:
-    DATABASE_URL: postgresql+psycopg2://sentinel:change_me_in_prod@sentinel-postgres:5432/sentinel
-    REDIS_URL: redis://sentinel-redis:6379/0
+    APP_HOST: "0.0.0.0"
     AUTH_ENFORCE: "true"
-    ADMIN_API_KEY: ""
-    ANALYST_API_KEY: ""
-    VIEWER_API_KEY: ""
     LLM_PROVIDER: mock
     LLM_MOCK_ENABLED: "false"
     THREAT_INTEL_PROVIDER: mock
@@ -78,7 +84,7 @@ postgres:
     pullPolicy: IfNotPresent
   user: sentinel
   database: sentinel
-  password: change_me_in_prod
+  password: ""
   storage:
     size: 10Gi
   resources:
@@ -95,6 +101,7 @@ redis:
     repository: redis
     tag: 7-alpine
     pullPolicy: IfNotPresent
+  password: ""
   resources:
     limits:
       cpu: 500m

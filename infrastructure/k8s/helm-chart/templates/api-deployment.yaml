@@ -33,18 +33,37 @@ spec:
               containerPort: {{ .Values.api.service.port }}
               protocol: TCP
           env:
+            - name: APP_HOST
+              value: {{ .Values.api.env.APP_HOST | quote }}
             - name: DATABASE_URL
-              value: {{ .Values.api.env.DATABASE_URL | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: DATABASE_URL
             - name: REDIS_URL
-              value: {{ .Values.api.env.REDIS_URL | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: REDIS_URL
             - name: AUTH_ENFORCE
               value: {{ .Values.api.env.AUTH_ENFORCE | quote }}
             - name: ADMIN_API_KEY
-              value: {{ .Values.api.env.ADMIN_API_KEY | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: ADMIN_API_KEY
             - name: ANALYST_API_KEY
-              value: {{ .Values.api.env.ANALYST_API_KEY | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: ANALYST_API_KEY
+                  optional: true
             - name: VIEWER_API_KEY
-              value: {{ .Values.api.env.VIEWER_API_KEY | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: VIEWER_API_KEY
+                  optional: true
             - name: LLM_PROVIDER
               value: {{ .Values.api.env.LLM_PROVIDER | quote }}
             - name: LLM_MOCK_ENABLED

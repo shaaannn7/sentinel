@@ -1,13 +1,18 @@
-"""Centralized authentication and role-based authorization for SENTINEL."""
+"""Centralized authentication, key hashing, and role-based authorization for SENTINEL."""
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
 from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy.orm import Session
+
 from app.core.config import settings
+from app.db.session import get_db
 
 UserRole = Literal["viewer", "analyst", "admin"]
 ROLE_LEVELS: dict[UserRole, int] = {
@@ -20,13 +25,51 @@ ROLE_LEVELS: dict[UserRole, int] = {
 @dataclass(frozen=True)
 class AuthUser:
     """Authenticated user/service principal identity."""
+
     role: UserRole
     key_name: str
     is_authenticated: bool
+    key_id: Optional[str] = None
 
     def has_role(self, required_role: UserRole) -> bool:
         """Check if current user's role satisfies or exceeds required_role."""
         return ROLE_LEVELS.get(self.role, 0) >= ROLE_LEVELS.get(required_role, 0)
+
+
+def hash_api_key(raw_key: str, salt: str | None = None) -> str:
+    """Return a salted SHA-256 hash string for storing API keys without plaintext."""
+    chosen_salt = salt or secrets.token_hex(16)
+    digest = hashlib.sha256(f"{chosen_salt}:{raw_key}".encode("utf-8")).hexdigest()
+    return f"sha256${chosen_salt}${digest}"
+
+
+def generate_api_key() -> tuple[str, str, str]:
+    """Generate (raw_key, key_prefix, key_hash) using a CSPRNG."""
+    prefix = f"snt_{secrets.token_hex(4)}"
+    secret_part = secrets.token_urlsafe(32)
+    raw_key = f"{prefix}_{secret_part}"
+    return raw_key, prefix, hash_api_key(raw_key)
+
+
+def verify_api_key(raw_key: str, stored_hash: str) -> bool:
+    """Verify a candidate API key against a salted or unsalted SHA-256 hash in constant time."""
+    if not raw_key or not stored_hash:
+        return False
+    if stored_hash.startswith("sha256$"):
+        parts = stored_hash.split("$", 2)
+        if len(parts) != 3:
+            return False
+        _, salt, expected = parts
+        actual = hashlib.sha256(f"{salt}:{raw_key}".encode("utf-8")).hexdigest()
+        return secrets.compare_digest(actual, expected)
+    if stored_hash.startswith("sha256:"):
+        expected = stored_hash.split(":", 1)[1].strip().lower()
+        actual = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        return secrets.compare_digest(actual, expected)
+    if len(stored_hash) == 64:
+        actual = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        return secrets.compare_digest(actual, stored_hash.strip().lower())
+    return False
 
 
 def _extract_token(
@@ -45,40 +88,78 @@ def _extract_token(
     return None
 
 
+def _env_key_hashes() -> list[tuple[UserRole, str, str]]:
+    """Build normalized SHA-256 hash descriptors from environment settings."""
+    entries: list[tuple[UserRole, str, str]] = []
+    for role, key_name, raw_val, hash_val in (
+        ("admin", "admin", settings.ADMIN_API_KEY, settings.ADMIN_API_KEY_HASH),
+        ("analyst", "analyst", settings.ANALYST_API_KEY, settings.ANALYST_API_KEY_HASH),
+        ("viewer", "viewer", settings.VIEWER_API_KEY, settings.VIEWER_API_KEY_HASH),
+        ("analyst", "legacy", settings.API_AUTH_KEY, ""),
+    ):
+        if hash_val and hash_val.strip():
+            entries.append((role, f"{key_name}-hash", hash_val.strip()))
+        if raw_val and raw_val.strip():
+            digest = hashlib.sha256(raw_val.strip().encode("utf-8")).hexdigest()
+            entries.append((role, key_name, f"sha256:{digest}"))
+    return entries
+
+
+def _authenticate_db_key(db: Session, provided_key: str) -> Optional[AuthUser]:
+    """Verify a provided key against active, unrevoked, non-expired database records."""
+    from app.models.api_key import ApiKeyRecord
+
+    prefix = provided_key[:12]
+    candidates = (
+        db.query(ApiKeyRecord)
+        .filter(ApiKeyRecord.key_prefix == prefix, ApiKeyRecord.is_active.is_(True))
+        .all()
+    )
+    if not candidates:
+        candidates = (
+            db.query(ApiKeyRecord)
+            .filter(ApiKeyRecord.is_active.is_(True))
+            .all()
+        )
+    now = datetime.now(timezone.utc)
+    for row in candidates:
+        if row.revoked_at is not None:
+            continue
+        if row.expires_at is not None:
+            exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+            if exp <= now:
+                continue
+        if verify_api_key(provided_key, row.key_hash):
+            role: UserRole = row.role if row.role in ROLE_LEVELS else "viewer"
+            return AuthUser(role=role, key_name=row.name, is_authenticated=True, key_id=row.id)
+    return None
+
+
 def get_current_user(
     x_api_key: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
 ) -> AuthUser:
     """Authenticate incoming request and return the resolved AuthUser principal."""
     provided_key = _extract_token(x_api_key, authorization)
+    env_entries = _env_key_hashes()
 
-    # 1. Check against configured keys in order of privilege
     if provided_key:
-        if settings.ADMIN_API_KEY and secrets.compare_digest(provided_key, settings.ADMIN_API_KEY):
-            return AuthUser(role="admin", key_name="admin", is_authenticated=True)
-        if settings.ANALYST_API_KEY and secrets.compare_digest(provided_key, settings.ANALYST_API_KEY):
-            return AuthUser(role="analyst", key_name="analyst", is_authenticated=True)
-        if settings.VIEWER_API_KEY and secrets.compare_digest(provided_key, settings.VIEWER_API_KEY):
-            return AuthUser(role="viewer", key_name="viewer", is_authenticated=True)
-        if settings.API_AUTH_KEY and secrets.compare_digest(provided_key, settings.API_AUTH_KEY):
-            # Legacy generic key maps to analyst role
-            return AuthUser(role="analyst", key_name="legacy", is_authenticated=True)
+        for role, key_name, key_hash in env_entries:
+            if verify_api_key(provided_key, key_hash):
+                return AuthUser(role=role, key_name=key_name, is_authenticated=True)
 
-        # A key was explicitly provided but matched none of the configured keys
+        db_user = _authenticate_db_key(db, provided_key)
+        if db_user is not None:
+            return db_user
+
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key or bearer token",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # 2. Key was NOT provided
-    # Determine if auth is strictly required
-    has_any_configured_key = bool(
-        settings.ADMIN_API_KEY or settings.ANALYST_API_KEY or
-        settings.VIEWER_API_KEY or settings.API_AUTH_KEY
-    )
-    auth_mandatory = settings.AUTH_ENFORCE or (not settings.DEMO_MODE) or has_any_configured_key
-
+    auth_mandatory = settings.AUTH_ENFORCE or (not settings.DEMO_MODE) or bool(env_entries)
     if auth_mandatory:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -86,12 +167,12 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # 3. Demo mode with unconfigured auth defaults to analyst role
     return AuthUser(role="analyst", key_name="demo-unauthenticated", is_authenticated=False)
 
 
 def require_role(min_role: UserRole):
     """FastAPI dependency factory enforcing a minimum user role."""
+
     def _dependency(user: AuthUser = Depends(get_current_user)) -> AuthUser:
         if not user.has_role(min_role):
             raise HTTPException(
@@ -99,65 +180,26 @@ def require_role(min_role: UserRole):
                 detail=f"Forbidden: requires at least {min_role} role",
             )
         return user
+
     return _dependency
 
 
-def require_viewer(
-    x_api_key: Optional[str] = Header(default=None),
-    authorization: Optional[str] = Header(default=None),
-) -> AuthUser:
-    """Enforce minimum role: viewer (read-only investigations)."""
-    user = get_current_user(x_api_key, authorization)
-    if not user.has_role("viewer"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: requires at least viewer role",
-        )
-    return user
-
-
-def require_analyst(
-    x_api_key: Optional[str] = Header(default=None),
-    authorization: Optional[str] = Header(default=None),
-) -> AuthUser:
-    """Enforce minimum role: analyst (create, analyze, enrich, generate reports)."""
-    user = get_current_user(x_api_key, authorization)
-    if not user.has_role("analyst"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: requires at least analyst role",
-        )
-    return user
-
-
-def require_admin(
-    x_api_key: Optional[str] = Header(default=None),
-    authorization: Optional[str] = Header(default=None),
-) -> AuthUser:
-    """Enforce role: admin (retrain models, configuration, admin management)."""
-    user = get_current_user(x_api_key, authorization)
-    if not user.has_role("admin"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: requires admin role",
-        )
-    return user
-
-
-def require_api_key(
-    x_api_key: Optional[str] = Header(default=None),
-    authorization: Optional[str] = Header(default=None),
-) -> AuthUser:
-    """Backwards-compatible alias for standard authentication."""
-    return get_current_user(x_api_key, authorization)
+require_viewer = require_role("viewer")
+require_analyst = require_role("analyst")
+require_admin = require_role("admin")
+require_api_key = get_current_user
 
 
 __all__ = [
     "AuthUser",
     "UserRole",
+    "generate_api_key",
     "get_current_user",
-    "require_viewer",
-    "require_analyst",
+    "hash_api_key",
     "require_admin",
+    "require_analyst",
     "require_api_key",
+    "require_role",
+    "require_viewer",
+    "verify_api_key",
 ]

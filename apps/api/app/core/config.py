@@ -1,13 +1,44 @@
 """Configuration settings for SENTINEL API using pydantic-settings."""
 
+from __future__ import annotations
+
+import logging
+from urllib.parse import urlsplit
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger("sentinel.security")
+
+_LOCALHOST_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testclient"})
+_WEAK_SECRETS = frozenset({
+    "change_me",
+    "change_me_in_prod",
+    "changeme",
+    "password",
+    "secret",
+    "sentinel",
+    "admin",
+    "test",
+    "123456",
+    "default",
+})
+
+
+def _is_weak_secret(value: str) -> bool:
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return False
+    return cleaned in _WEAK_SECRETS or cleaned.startswith("change_me")
 
 
 class Settings(BaseSettings):
     """Strongly typed application configuration."""
 
+    APP_HOST: str = "127.0.0.1"
     DATABASE_URL: str = "sqlite:///./sentinel.db"
-    REDIS_URL: str = "redis://redis:6379/0"
+    REDIS_URL: str = ""
+    POSTGRES_PASSWORD: str = ""
+    REDIS_PASSWORD: str = ""
 
     LLM_PROVIDER: str = "mock"
     LLM_MODEL: str = "gpt-4o-mini"
@@ -23,14 +54,17 @@ class Settings(BaseSettings):
 
     STORE_RAW_EMAIL: bool = True
     MAX_UPLOAD_SIZE: int = 10_485_760
-    DEMO_MODE: bool = True
+    DEMO_MODE: bool = False
     UPLOAD_DIR: str = "/tmp/sentinel/uploads"
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     API_AUTH_KEY: str = ""
     ADMIN_API_KEY: str = ""
     ANALYST_API_KEY: str = ""
     VIEWER_API_KEY: str = ""
-    AUTH_ENFORCE: bool = False
+    ADMIN_API_KEY_HASH: str = ""
+    ANALYST_API_KEY_HASH: str = ""
+    VIEWER_API_KEY_HASH: str = ""
+    AUTH_ENFORCE: bool = True
 
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_DEFAULT: str = "120/minute"
@@ -55,18 +89,85 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
-def validate_runtime_security() -> None:
-    """Fail closed when a non-demo process has no usable authentication keys."""
+def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: bool = False) -> None:
+    """Fail closed when configuration violates runtime security invariants."""
+    effective_host = (bind_host or settings.APP_HOST).strip().lower()
+
     if settings.DEMO_MODE:
+        if effective_host not in _LOCALHOST_HOSTS:
+            raise RuntimeError(
+                f"DEMO_MODE=true is restricted to localhost bind addresses (127.0.0.1, localhost, ::1); got {effective_host!r}"
+            )
+        logger.warning(
+            "SECURITY WARNING: DEMO_MODE=true is active on %s (AUTH_ENFORCE=%s). "
+            "Do not use DEMO_MODE outside local development.",
+            effective_host,
+            settings.AUTH_ENFORCE,
+        )
         return
+
     configured_keys = (
         settings.ADMIN_API_KEY,
         settings.ANALYST_API_KEY,
         settings.VIEWER_API_KEY,
         settings.API_AUTH_KEY,
     )
-    if not settings.AUTH_ENFORCE or not any(configured_keys):
+    configured_hashes = (
+        settings.ADMIN_API_KEY_HASH,
+        settings.ANALYST_API_KEY_HASH,
+        settings.VIEWER_API_KEY_HASH,
+    )
+
+    if not settings.AUTH_ENFORCE or not (any(configured_keys) or any(configured_hashes) or db_has_active_keys):
         raise RuntimeError(
             "Production configuration requires DEMO_MODE=false, AUTH_ENFORCE=true, "
-            "and at least one non-empty API authentication key"
+            "and at least one non-empty API authentication key or hash"
         )
+
+    for label, secret_val in (
+        ("POSTGRES_PASSWORD", settings.POSTGRES_PASSWORD),
+        ("REDIS_PASSWORD", settings.REDIS_PASSWORD),
+        ("ADMIN_API_KEY", settings.ADMIN_API_KEY),
+        ("ANALYST_API_KEY", settings.ANALYST_API_KEY),
+        ("VIEWER_API_KEY", settings.VIEWER_API_KEY),
+        ("API_AUTH_KEY", settings.API_AUTH_KEY),
+    ):
+        if _is_weak_secret(secret_val):
+            raise RuntimeError(
+                f"Production configuration requires non-default, strong credentials: {label} uses a default or weak placeholder"
+            )
+
+    for key_name, key_val in (
+        ("ADMIN_API_KEY", settings.ADMIN_API_KEY),
+        ("ANALYST_API_KEY", settings.ANALYST_API_KEY),
+        ("VIEWER_API_KEY", settings.VIEWER_API_KEY),
+        ("API_AUTH_KEY", settings.API_AUTH_KEY),
+    ):
+        if key_val and len(key_val.strip()) < 12:
+            raise RuntimeError(
+                f"Production configuration requires {key_name} to be at least 12 characters"
+            )
+
+    db_url = settings.DATABASE_URL.strip()
+    if db_url.startswith("postgres"):
+        parsed_db = urlsplit(db_url)
+        if not parsed_db.password:
+            raise RuntimeError("Production configuration requires a database password in DATABASE_URL")
+        if _is_weak_secret(parsed_db.password):
+            raise RuntimeError(
+                "Production configuration requires non-default, strong credentials: DATABASE_URL password uses a default or weak placeholder"
+            )
+
+    redis_url = settings.REDIS_URL.strip()
+    if redis_url:
+        parsed_redis = urlsplit(redis_url)
+        if not parsed_redis.password:
+            raise RuntimeError("Production configuration requires an authenticated REDIS_URL with a password")
+        if _is_weak_secret(parsed_redis.password):
+            raise RuntimeError(
+                "Production configuration requires non-default, strong credentials: REDIS_URL password uses a default or weak placeholder"
+            )
+
+    origins = [origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()]
+    if "*" in origins:
+        raise RuntimeError("Production configuration requires explicit CORS_ORIGINS without wildcard '*'")

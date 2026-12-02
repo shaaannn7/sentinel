@@ -10,13 +10,15 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy.orm import Session
 
-from app.api.routes import brain, health, investigations
+from app.api.routes import auth, brain, health, investigations
 from app.core.config import settings, validate_runtime_security
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.logging import setup_logging
 from app.db.base import Base
 from app.db.session import engine
+from app.models.api_key import ApiKeyRecord
 from app.services.artifact_storage import LocalArtifactStorage
 
 setup_logging(log_level="INFO")
@@ -25,9 +27,20 @@ logger = logging.getLogger("sentinel.app")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    validate_runtime_security()
-    # Verify/create DB schema
+    # Verify/create DB schema before checking active DB keys
     Base.metadata.create_all(bind=engine)
+    db_has_active_keys = False
+    try:
+        with Session(bind=engine) as db:
+            db_has_active_keys = (
+                db.query(ApiKeyRecord)
+                .filter(ApiKeyRecord.is_active.is_(True), ApiKeyRecord.revoked_at.is_(None))
+                .first()
+                is not None
+            )
+    except Exception:
+        db_has_active_keys = False
+    validate_runtime_security(bind_host=settings.APP_HOST, db_has_active_keys=db_has_active_keys)
     logger.info("SENTINEL backend initialized successfully (score_version=%s)", settings.SCORE_VERSION)
     yield
 
@@ -101,6 +114,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(investigations.router)
 app.include_router(brain.router)
 

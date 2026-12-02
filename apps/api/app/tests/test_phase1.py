@@ -76,6 +76,8 @@ def test_api_rejects_non_eml_and_oversized_upload(tmp_path: Path, monkeypatch):
     app.dependency_overrides[get_db] = lambda: Session()
     monkeypatch.setattr("app.main.engine", test_engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr("app.core.config.settings.DEMO_MODE", True)
+    monkeypatch.setattr("app.core.config.settings.AUTH_ENFORCE", False)
     monkeypatch.setattr("app.core.config.settings.MAX_UPLOAD_SIZE", 4)
     try:
         with TestClient(app) as client:
@@ -96,7 +98,10 @@ def test_api_rejects_malformed_eml_without_persisting_artifact(tmp_path: Path, m
     Base.metadata.create_all(test_engine)
     Session = sessionmaker(bind=test_engine, autocommit=False, autoflush=False)
     app.dependency_overrides[get_db] = lambda: Session()
+    monkeypatch.setattr("app.main.engine", test_engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr("app.core.config.settings.DEMO_MODE", True)
+    monkeypatch.setattr("app.core.config.settings.AUTH_ENFORCE", False)
     monkeypatch.setattr(
         "app.api.routes.investigations.parse_email",
         lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("malformed")),
@@ -113,7 +118,15 @@ def test_api_rejects_malformed_eml_without_persisting_artifact(tmp_path: Path, m
         app.dependency_overrides.clear()
 
 
-def test_api_cors_rejects_unconfigured_origins():
+def test_api_cors_rejects_unconfigured_origins(monkeypatch):
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    monkeypatch.setattr("app.main.engine", test_engine)
+    monkeypatch.setattr("app.core.config.settings.DEMO_MODE", True)
+    monkeypatch.setattr("app.core.config.settings.AUTH_ENFORCE", False)
     with TestClient(app) as client:
         blocked = client.get("/health", headers={"Origin": "https://attacker.example"})
         allowed = client.get("/health", headers={"Origin": "http://localhost:3000"})
@@ -134,6 +147,8 @@ def test_api_persists_complete_investigation(tmp_path: Path, monkeypatch):
     app.dependency_overrides[get_db] = lambda: Session()
     monkeypatch.setattr("app.main.engine", engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr("app.core.config.settings.DEMO_MODE", True)
+    monkeypatch.setattr("app.core.config.settings.AUTH_ENFORCE", False)
     monkeypatch.setenv("MAX_UPLOAD_SIZE", "100000")
     content = synthetic_email(multipart=True)
     try:

@@ -47,3 +47,14 @@ Selector labels
 app.kubernetes.io/name: {{ include "sentinel.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+Secret name for database, cache, and API credentials.
+*/}}
+{{- define "sentinel.secretName" -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- .Values.secrets.existingSecret -}}
+{{- else -}}
+{{- printf "%s-secrets" (include "sentinel.fullname" .) -}}
+{{- end -}}
+{{- end -}}

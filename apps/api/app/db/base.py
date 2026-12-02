@@ -12,3 +12,4 @@ from app.models.email_artifact import (  # noqa
 )
 from app.models.ai_audit import AIAudit  # noqa
 from app.models.analysis import Evidence, Finding, TimelineEvent, AnalysisStage  # noqa
+from app.models.api_key import ApiKeyRecord  # noqa

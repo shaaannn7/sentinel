@@ -176,6 +176,7 @@ def test_investigation_report_endpoint_and_csp(monkeypatch, tmp_path):
     app.dependency_overrides[get_db] = lambda: Session()
     monkeypatch.setattr("app.main.engine", engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
     monkeypatch.setattr(settings, "AUTH_ENFORCE", False)
 
     try:
@@ -219,6 +220,7 @@ def test_pagination_bounds(monkeypatch, tmp_path):
     app.dependency_overrides[get_db] = lambda: Session()
     monkeypatch.setattr("app.main.engine", engine)
     monkeypatch.setattr("app.main.storage", LocalArtifactStorage(str(tmp_path)))
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
     monkeypatch.setattr(settings, "AUTH_ENFORCE", False)
 
     try:

@@ -1749,7 +1749,7 @@ def main():
 
     # server command
     server_parser = subparsers.add_parser("serve", help="Start FastAPI backend server")
-    server_parser.add_argument("--host", default="0.0.0.0", help="Host address to bind")
+    server_parser.add_argument("--host", default="127.0.0.1", help="Host address to bind (default 127.0.0.1)")
     server_parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
 
     # inbox command
@@ -1837,6 +1837,9 @@ def main():
         run_inbox_command(args)
     elif args.command == "serve":
         import uvicorn
+        from app.core.config import validate_runtime_security
+        validate_runtime_security(bind_host=args.host)
+        settings.APP_HOST = args.host
         t = get_theme()
         console.print(f"[{t['primary']} bold]Starting Sentinel API on http://{args.host}:{args.port}...[/]")
         uvicorn.run("app.main:app", host=args.host, port=args.port, reload=False)
