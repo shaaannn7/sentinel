@@ -1,6 +1,6 @@
 """Reproducible, non-production evaluation for SENTINEL ML models.
 
-This command never writes ``model.joblib`` or changes the API model.  It uses
+This command never writes ``model.skops`` or changes the API model.  It uses
 train/validation/test manifests, removes exact and near duplicates before
 splitting, and reports the held-out test set only after model selection.
 """
@@ -138,7 +138,7 @@ def run_evaluation(X: np.ndarray, y: np.ndarray, source: Dict[str, Any]) -> Dict
         results[name] = {"validation": _metrics(model, X_val, y_val)}
         results[name]["test"] = _metrics(model, X_test, y_test)
 
-    model_path = Path(__file__).resolve().parents[1] / "ml" / "model.joblib"
+    model_path = Path(__file__).resolve().parents[1] / "ml" / "model.skops"
     return {
         "evaluation_version": 1,
         "dataset": source,
@@ -169,7 +169,7 @@ def run_evaluation(X: np.ndarray, y: np.ndarray, source: Dict[str, Any]) -> Dict
             "python": platform.python_version(),
             "numpy": importlib.metadata.version("numpy"),
             "scikit_learn": importlib.metadata.version("scikit-learn"),
-            "joblib": importlib.metadata.version("joblib"),
+            "skops": importlib.metadata.version("skops"),
         },
         "production_model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest()
         if model_path.exists() else None,

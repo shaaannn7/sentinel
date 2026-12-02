@@ -69,7 +69,7 @@ def main(argv=None):
 
     # Import here (triggers PYTHONPATH setup in the test environment)
     from app.brain.training.data_generator import generate_dataset, LABEL_NAMES
-    from app.brain.ml.classifier import train, MODEL_PATH, META_PATH
+    from app.brain.ml.classifier import META_PATH, MODEL_PATH, finalize_model_metadata, train
 
     dataset_meta = {"source": "synthetic", "synthetic_per_class": args.samples}
     if args.real or args.download:
@@ -101,9 +101,7 @@ def main(argv=None):
         "real_limit_per_class": args.real_limit if (args.real or args.download) else 0,
         "feature_schema": "sentinel-80-v1",
     }
-    meta["model_sha256"] = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
-    with open(META_PATH, "w") as f:
-        json.dump(meta, f, indent=2)
+    meta = finalize_model_metadata(meta, MODEL_PATH, META_PATH)
 
     logger.info("")
     logger.info("=" * 60)

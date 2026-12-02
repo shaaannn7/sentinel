@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     MAX_HEADER_COUNT: int = 100
     MAX_AI_BODY_CHARS: int = 4000
     SCORE_VERSION: str = "2026.10"
+    ML_MODEL_SHA256: str = ""
+    ML_MODEL_SIGNING_KEY: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -128,6 +130,7 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
     for label, secret_val in (
         ("POSTGRES_PASSWORD", settings.POSTGRES_PASSWORD),
         ("REDIS_PASSWORD", settings.REDIS_PASSWORD),
+        ("ML_MODEL_SIGNING_KEY", settings.ML_MODEL_SIGNING_KEY),
         ("ADMIN_API_KEY", settings.ADMIN_API_KEY),
         ("ANALYST_API_KEY", settings.ANALYST_API_KEY),
         ("VIEWER_API_KEY", settings.VIEWER_API_KEY),

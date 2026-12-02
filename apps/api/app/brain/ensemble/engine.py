@@ -146,6 +146,8 @@ class EnsembleEngine:
             "ml_label":         ml_result["label_name"],
             "ml_confidence":    round(ml_result["confidence"], 4),
             "ml_probabilities": {k: round(v, 4) for k, v in ml_result["probabilities"].items()},
+            "ml_model_version": ml_result.get("model_version", "?"),
+            "ml_model_sha256":  ml_result.get("model_sha256", ""),
             "rule_verdict":     rule_score.verdict,
             "rule_score":       rule_score.score,
             "ensemble_weights": {"ml": W_ML, "rules": W_RULE, "memory": W_MEMORY},
@@ -167,6 +169,8 @@ class EnsembleEngine:
                 "label": 0, "label_name": "BENIGN",
                 "confidence": 0.5,
                 "probabilities": {"BENIGN": 0.5, "SUSPICIOUS": 0.2, "PHISHING": 0.2, "MALICIOUS": 0.1},
+                "model_version": "unavailable",
+                "model_sha256": "",
             }
 
     def _ml_threat_prob(self, proba: Dict[str, float]) -> float:

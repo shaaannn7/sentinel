@@ -1,11 +1,13 @@
 {
-  "trained_at": "2026-10-04T07:34:42Z",
+  "trained_at": "2026-12-02T05:33:40Z",
   "model_version": "sentinel-brain-ml-v2",
-  "feature_schema": "sentinel-80-v1",
-  "random_seed": 42,
+  "serialization_format": "skops",
+  "sklearn_version": "1.9.1",
   "n_train": 10200,
   "n_test": 1800,
   "n_features": 80,
+  "feature_schema": "sentinel-80-v1",
+  "random_seed": 42,
   "classes": {
     "0": "BENIGN",
     "1": "SUSPICIOUS",
@@ -62,6 +64,16 @@
       "f1": 1.0
     }
   },
-  "train_time_seconds": 70.55,
-  "model_sha256": "e52e05c55df18d834b55ccbdbf8da5b511e55135d7c7198973f37b857e3c485e"
+  "train_time_seconds": 64.17,
+  "model_sha256": "21365cb48a60287239d15ceb0d6a109ae61b127725a9a8fd4cfdd58a9f40d44d",
+  "dataset": {
+    "source": "synthetic",
+    "synthetic_per_class": 3000
+  },
+  "training_config": {
+    "seed": 42,
+    "synthetic_per_class": 3000,
+    "real_limit_per_class": 0,
+    "feature_schema": "sentinel-80-v1"
+  }
 }

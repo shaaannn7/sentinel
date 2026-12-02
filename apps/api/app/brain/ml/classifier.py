@@ -7,8 +7,8 @@ Trains a stacked ensemble of:
   3. Logistic Regression — calibrated probability baseline
   → Meta-learner: Logistic Regression on cross-val OOF predictions
 
-Persists to  apps/api/app/brain/ml/model.joblib
-Loads from   same path on startup (auto-trains if missing)
+Persists to  apps/api/app/brain/ml/model.skops (integrity-verified skops archive; pickle/joblib refused)
+Loads from   same path on startup (explicit fail-closed verification)
 
 Classes
 -------
@@ -21,16 +21,19 @@ Classes
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import os
 import secrets
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
 import numpy as np
+import sklearn
+import skops.io as sio
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import (
     GradientBoostingClassifier,
@@ -44,14 +47,58 @@ from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_te
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+from app.brain.ml.manifest import BUNDLED_MODEL_FILENAME, BUNDLED_MODEL_SHA256
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 MODEL_DIR = Path(__file__).resolve().parent
-MODEL_PATH = MODEL_DIR / "model.joblib"
-META_PATH  = MODEL_DIR / "model_meta.json"
+MODEL_PATH = MODEL_DIR / BUNDLED_MODEL_FILENAME
+META_PATH = MODEL_DIR / "model_meta.json"
 
 LABEL_NAMES = {0: "BENIGN", 1: "SUSPICIOUS", 2: "PHISHING", 3: "MALICIOUS"}
 MODEL_VERSION = "sentinel-brain-ml-v2"
+
+# Explicit allowlist of sklearn internal types inspected in verified .skops archives.
+_ALLOWED_SKOPS_TYPES: frozenset[str] = frozenset({
+    "sklearn.tree._tree.Tree",
+    "sklearn.utils._bunch.Bunch",
+})
+
+
+def build_signature_payload(meta: Dict[str, Any]) -> str:
+    """Build a canonical JSON payload covered by the metadata HMAC signature."""
+    canonical = {
+        "model_sha256": str(meta.get("model_sha256", "")),
+        "model_version": str(meta.get("model_version", "")),
+        "n_features": int(meta.get("n_features", 0) or 0),
+        "feature_schema": str(meta.get("feature_schema", "")),
+        "sklearn_version": str(meta.get("sklearn_version", "")),
+    }
+    return json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+
+
+def sign_model_metadata(meta: Dict[str, Any], signing_key: str) -> str:
+    """Compute an HMAC-SHA256 signature over canonical model metadata fields."""
+    payload = build_signature_payload(meta).encode("utf-8")
+    return hmac.new(signing_key.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+
+
+def finalize_model_metadata(
+    meta: Dict[str, Any],
+    model_path: Path = MODEL_PATH,
+    meta_path: Path = META_PATH,
+) -> Dict[str, Any]:
+    """Compute artifact SHA-256 and optional HMAC signature, then write metadata JSON."""
+    meta["model_sha256"] = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    signing_key = settings.ML_MODEL_SIGNING_KEY.strip()
+    if signing_key:
+        meta["model_signature"] = sign_model_metadata(meta, signing_key)
+    else:
+        meta.pop("model_signature", None)
+    with open(meta_path, "w") as f:
+        json.dump(meta, f, indent=2)
+    return meta
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +216,8 @@ def train(
     meta = {
         "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "model_version": MODEL_VERSION,
+        "serialization_format": "skops",
+        "sklearn_version": sklearn.__version__,
         "n_train": int(len(y_train)),
         "n_test": int(len(y_test)),
         "n_features": int(X.shape[1]),
@@ -189,12 +238,10 @@ def train(
         "train_time_seconds": round(elapsed, 2),
     }
 
-    # Persist
+    # Persist compressed skops archive (no pickle) and cryptographic metadata
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(pipe, MODEL_PATH, compress=3)
-    meta["model_sha256"] = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
-    with open(META_PATH, "w") as f:
-        json.dump(meta, f, indent=2)
+    sio.dump(pipe, MODEL_PATH, compression=zipfile.ZIP_DEFLATED, compresslevel=9)
+    finalize_model_metadata(meta, MODEL_PATH, META_PATH)
 
     if verbose:
         logger.info("brain.ml.train: accuracy=%.4f macro_f1=%.4f saved=%s sha256=%s",
@@ -219,6 +266,8 @@ class BrainClassifier:
         self._path = model_path
         self._pipe: Optional[Pipeline] = None
         self._meta: Dict[str, Any] = {}
+        self._sha256: str = ""
+        self._version: str = MODEL_VERSION
         self._load()
 
     @classmethod
@@ -231,26 +280,62 @@ class BrainClassifier:
         meta_path = self._path.with_name("model_meta.json")
         if not self._path.exists():
             raise FileNotFoundError(f"ML model artifact is missing: {self._path}")
+        if self._path.suffix.lower() != ".skops":
+            raise ValueError(
+                f"Refusing insecure pickle/joblib artifact {self._path.name!r}; only verified .skops archives are supported"
+            )
         if not meta_path.exists():
             raise ValueError(f"ML model metadata is missing: {meta_path}")
         with open(meta_path) as f:
             self._meta = json.load(f)
         expected_hash = self._meta.get("model_sha256")
-        if not expected_hash:
+        if not expected_hash or not isinstance(expected_hash, str):
             raise ValueError("Model metadata does not contain an integrity hash")
         actual_hash = hashlib.sha256(self._path.read_bytes()).hexdigest()
         if not secrets.compare_digest(actual_hash, expected_hash):
             raise ValueError(
                 f"Model integrity check failed: expected {expected_hash[:16]}, got {actual_hash[:16]}"
             )
+
+        pinned_hash = settings.ML_MODEL_SHA256.strip()
+        if not pinned_hash and self._path.resolve() == MODEL_PATH.resolve() and BUNDLED_MODEL_SHA256:
+            pinned_hash = BUNDLED_MODEL_SHA256
+        if pinned_hash and not secrets.compare_digest(actual_hash, pinned_hash):
+            raise ValueError(
+                f"Model pinned integrity check failed: expected {pinned_hash[:16]}, got {actual_hash[:16]}"
+            )
+
+        signing_key = settings.ML_MODEL_SIGNING_KEY.strip()
+        if signing_key:
+            provided_sig = self._meta.get("model_signature")
+            if not provided_sig or not isinstance(provided_sig, str):
+                raise ValueError("Model metadata is missing a required HMAC signature")
+            expected_sig = sign_model_metadata(self._meta, signing_key)
+            if not secrets.compare_digest(provided_sig, expected_sig):
+                raise ValueError("Model metadata HMAC signature verification failed")
+
         from app.brain.features import FEATURE_NAMES
         if self._meta.get("n_features") != len(FEATURE_NAMES):
             raise ValueError("Model feature count does not match the current feature schema")
         if self._meta.get("feature_schema") not in (None, "sentinel-80-v1"):
             raise ValueError("Model feature schema is incompatible with this SENTINEL version")
-        self._pipe = joblib.load(self._path)
-        logger.info("brain.ml: loaded verified model from %s (acc=%.4f)",
-                    self._path, self._meta.get("accuracy", 0))
+
+        untrusted = sio.get_untrusted_types(file=self._path)
+        unexpected = sorted(set(untrusted) - _ALLOWED_SKOPS_TYPES)
+        if unexpected:
+            raise ValueError(
+                f"Refusing skops model containing unapproved types: {', '.join(unexpected)}"
+            )
+        self._pipe = sio.load(self._path, trusted=untrusted)
+        self._sha256 = actual_hash
+        self._version = str(self._meta.get("model_version") or MODEL_VERSION)
+        logger.info(
+            "brain.ml: loaded verified model from %s (model_version=%s model_sha256=%s acc=%.4f)",
+            self._path,
+            self._version,
+            self._sha256[:16],
+            self._meta.get("accuracy", 0),
+        )
 
     def _validate_input(self, X: np.ndarray) -> np.ndarray:
         from app.brain.features import N_FEATURES
@@ -329,6 +414,8 @@ class BrainClassifier:
                 LABEL_NAMES[i]: float(p)
                 for i, p in enumerate(proba)
             },
+            "model_version": self._version,
+            "model_sha256": self._sha256,
         }
 
     @property

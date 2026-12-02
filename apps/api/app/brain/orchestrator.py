@@ -107,10 +107,13 @@ class Brain:
             report       = report,
             elapsed_ms   = elapsed,
         )
+        ml_meta = result.ml_prediction or {}
         logger.info(
-            "brain.orchestrator: inv=%s verdict=%s score=%d ml=%s rules=%s elapsed=%dms",
+            "brain.orchestrator: inv=%s verdict=%s score=%d ml=%s model_version=%s model_sha256=%s rules=%s elapsed=%dms",
             investigation_id or "?", verdict, risk_score,
-            fusion.get("ml_label", "?"),
+            ml_meta.get("label", "?"),
+            ml_meta.get("model_version", "?"),
+            str(ml_meta.get("model_sha256", ""))[:16],
             rule_result.verdict,
             elapsed,
         )
@@ -163,9 +166,11 @@ def _run_ensemble(
         fusion = get_engine().analyse(parsed, deterministic_score, investigation_id)
         # Blend with advanced rule verdict
         fusion["ml_prediction"] = {
-            "label":        fusion.pop("ml_label", "?"),
-            "confidence":   fusion.pop("ml_confidence", 0.0),
+            "label":         fusion.pop("ml_label", "?"),
+            "confidence":    fusion.pop("ml_confidence", 0.0),
             "probabilities": fusion.pop("ml_probabilities", {}),
+            "model_version": fusion.pop("ml_model_version", "?"),
+            "model_sha256":  fusion.pop("ml_model_sha256", ""),
         }
         # Override if advanced rules are more severe
         _severity_idx = {"BENIGN": 0, "SUSPICIOUS": 1, "PHISHING": 2, "MALICIOUS": 3}
@@ -207,9 +212,11 @@ def _build_report(
         "fused_threat_prob": fusion.get("fused_threat_prob", 0.0),
         "explanation":       fusion.get("explanation", ""),
         "ml": {
-            "label":        fusion.get("ml_prediction", {}).get("label", "?"),
-            "confidence":   fusion.get("ml_prediction", {}).get("confidence", 0.0),
+            "label":         fusion.get("ml_prediction", {}).get("label", "?"),
+            "confidence":    fusion.get("ml_prediction", {}).get("confidence", 0.0),
             "probabilities": fusion.get("ml_prediction", {}).get("probabilities", {}),
+            "model_version": fusion.get("ml_prediction", {}).get("model_version", "?"),
+            "model_sha256":  fusion.get("ml_prediction", {}).get("model_sha256", ""),
         },
         "rules": {
             "verdict":       rule_result.verdict,

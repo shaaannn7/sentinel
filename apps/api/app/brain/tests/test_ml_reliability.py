@@ -60,12 +60,17 @@ def test_model_metadata_contains_integrity_and_schema():
 def test_missing_or_corrupt_artifact_does_not_trigger_training(tmp_path):
     from app.brain.ml.classifier import BrainClassifier
 
-    missing = tmp_path / "missing.joblib"
+    missing = tmp_path / "missing.skops"
     with pytest.raises(FileNotFoundError, match="artifact is missing"):
         BrainClassifier(model_path=missing)
 
-    corrupt = tmp_path / "model.joblib"
-    corrupt.write_bytes(b"not-a-joblib")
+    legacy_joblib = tmp_path / "model.joblib"
+    legacy_joblib.write_bytes(b"not-a-skops")
+    with pytest.raises(ValueError, match="pickle|joblib|skops"):
+        BrainClassifier(model_path=legacy_joblib)
+
+    corrupt = tmp_path / "model.skops"
+    corrupt.write_bytes(b"not-a-skops")
     meta = corrupt.with_name("model_meta.json")
     meta.write_text(json.dumps({
         "model_sha256": hashlib.sha256(corrupt.read_bytes()).hexdigest(),
