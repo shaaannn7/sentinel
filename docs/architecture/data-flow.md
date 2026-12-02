@@ -1,17 +1,20 @@
-# Data flow
+# Data Flow & Trust Boundaries
 
 ```text
-Browser
-  -> FastAPI multipart endpoint
-  -> bounded validation and ArtifactStorage
-  -> RFC 822 parser
-  -> Investigation + Artifact + Header + Attachment + Indicator + Auth + Hop rows
-  -> deterministic analyzers (shared parsed representation)
-  -> Evidence + Finding + AnalysisStage + TimelineEvent rows
-  -> bounded score/verdict and investigation summary
-  -> list/detail APIs
-  -> optional bounded AI analysis
-  -> AIAudit rows and advisory output
+Client / CLI / Watcher
+  -> API Key Auth (salted SHA-256 / hashed env) + SlowAPI Rate Limiter + X-Request-ID
+  -> Upload / Size Bound (MAX_UPLOAD_SIZE)
+  -> Bounded Email Parser (iterative MIME depth & parts, header caps, ZIP/GZIP ratio guard, timeout)
+  -> ArtifactStorage (SHA-256 identity; persisted only when STORE_RAW_EMAIL=true)
+  -> Deterministic Analyzers (shared ParsedEmail -> Evidence, Finding, AnalysisStage, TimelineEvent)
+  -> Authoritative Deterministic Scoring (verdict, risk_score, score_breakdown, score_version)
+  -> Optional Advisory Brain v2 (verified skops model -> summary enrichment + feature attributions)
+  -> Persistent DB Rows (PostgreSQL / SQLite) + Runtime Threat Memory (THREAT_MEMORY_PATH)
+  -> Sanitized API / Report / HTML Output (CSP sandboxed; optional AI Audit via allowlisted evidence projection)
 ```
 
-The UI must render email HTML only as sanitized output and should treat every investigation field as untrusted display data. No extracted URL is fetched automatically. Private, loopback, link-local, reserved, and invalid IPs are never eligible for external lookup.
+## Boundary Rules
+
+- Email HTML is scrubbed via `_SafeHTMLParser` (`script`, `style`, `svg`, `math`, `iframe`, event handlers, control-char `javascript:` URIs stripped) and isolated in UI/report rendering (`sandbox` / CSP).
+- Attachments are inspected only for size, SHA-256 digest, extension, magic bytes, and archive decompression metadata/ratio bounds — never extracted to disk or executed.
+- Extracted URLs are never crawled automatically. Private, loopback, link-local (`169.254.169.254`), `fec0::`, IPv4-mapped IPv6, credentialed URLs (`user:pass@`), and `inet_aton`-encoded IPs (`127.1`, `0177.0.0.1`, `0x7f.0.0.1`) are blocked prior to any external threat-intel lookup.

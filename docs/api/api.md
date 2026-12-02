@@ -1,102 +1,63 @@
-# Verified backend API contract
+# Verified Backend API Contract
 
-The API is a role-key protected, single-tenant FastAPI service. It accepts
-authorized `.eml` uploads and returns deterministic, evidence-backed
-investigations. Native verdicts are `benign`, `suspicious`, `phishing`, and
-`malicious`; the backend does not provide five independent product classes.
-The UI may display `benign` as Safe, but must not relabel `suspicious` as Spam
-without an explicit product decision.
+SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongside its CLI (`./sentinel`). It accepts authorized `.eml` uploads, runs deterministic, evidence-backed analysis, and persists investigations cleanly. Native verdicts are `benign`, `suspicious`, `phishing`, and `malicious`.
 
-## Authentication and common errors
+## Authentication, Defaults & Error Schema
 
-Protected routes accept `X-API-Key: <key>` or `Authorization: Bearer <key>`.
-Configured roles are `viewer` (read), `analyst` (create/analyze/enrich), and
-`admin` (model retraining). In demo mode with no configured keys, protected
-routes use the documented unauthenticated demo principal. Production
-deployments must set `DEMO_MODE=false` and configure role keys.
-
-Authentication failures return `401` with a `detail` string; insufficient
-roles return `403`. Validation failures return `422` with FastAPI's standard
-`detail` list. Application failures use `4xx/5xx` with a safe `detail` and an
-`X-Request-ID` header where request processing reached the route. Unexpected
-exceptions return:
+- **Fail-closed defaults:** `AUTH_ENFORCE=true`, `DEMO_MODE=false`, `APP_HOST=127.0.0.1`. `DEMO_MODE=true` is restricted strictly to loopback bind addresses (`127.0.0.1`, `localhost`, `::1`) and emits a startup warning.
+- **Auth credentials:** Protected routes accept `X-API-Key: <key>` or `Authorization: Bearer <key>`. Credentials can come from environment keys (`ADMIN_API_KEY`, `ANALYST_API_KEY`, `VIEWER_API_KEY`), pre-hashed env values (`*_API_KEY_HASH` with `sha256:<hex>` or `scrypt:...`), or database-backed salted SHA-256 keys (`api_keys` table managed via `/api/v1/auth/keys`).
+- **Roles:** `viewer` (read investigations/reports/brain status), `analyst` (upload/analyze/enrich/ai-analysis), `admin` (key management and `/api/v1/brain/retrain`).
+- **Unified error envelope:** HTTP exceptions, validation errors (`422`), rate-limit rejections (`429`, with `Retry-After`), and unexpected internal errors (`500`) all return the unified envelope with `X-Request-ID` header correlation:
 
 ```json
 {
-  "error": "An internal server error occurred while processing the request",
-  "code": "INTERNAL_SERVER_ERROR",
-  "request_id": "..."
+  "error": "Human-readable safe error summary",
+  "code": "ERROR_CODE",
+  "request_id": "req-or-client-uuid"
 }
 ```
 
 ## Endpoints
 
-| Method | Path | Auth | Demo mode |
+| Method | Path | Role | Notes |
 | --- | --- | --- | --- |
-| GET | `/health` | none | yes |
-| GET | `/ready` | none | yes; checks DB and best-effort Redis |
-| POST | `/api/v1/investigations` | analyst | yes |
-| GET | `/api/v1/investigations` | viewer | yes |
-| GET | `/api/v1/investigations/{id}` | viewer | yes |
-| POST | `/api/v1/investigations/{id}/analyze` | analyst | yes |
-| POST | `/api/v1/investigations/{id}/ai-analysis` | analyst | only if provider configured |
-| GET | `/api/v1/investigations/{id}/ai-reports` | viewer | yes; may report unavailable |
-| POST | `/api/v1/investigations/{id}/enrich` | analyst | yes; mock provider by default |
-| GET | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | yes |
-| GET | `/api/v1/brain/status` | viewer | yes |
-| GET | `/api/v1/brain/explain/{id}` | viewer | yes, if artifact remains available |
-| POST | `/api/v1/brain/retrain` | admin | explicit background action |
+| `GET` | `/health` | none | Liveness probe returning `{"status": "ok"}`. |
+| `GET` | `/ready` | none | Readiness probe returning `{"status": "ok"\|"degraded", "db": "ok"\|"unavailable", "redis": "ok"\|"not_configured"\|"unavailable"}` (`503` if DB down). |
+| `POST` | `/api/v1/investigations` | analyst | Multipart `.eml` upload, bounded parse-before-store, deterministic analysis, and UUID-scoped `INV-{id[:8]}` identifier. |
+| `GET` | `/api/v1/investigations` | viewer | Paginated list (`skip >= 0`, `1 <= limit <= 100`), deterministic `created_at DESC, id DESC` ordering, optional `verdict`/`status` filters. |
+| `GET` | `/api/v1/investigations/{id}` | viewer | Full `InvestigationDetailResponse` (UUID or `external_id`). |
+| `POST` | `/api/v1/investigations/{id}/analyze` | analyst | Synchronous deterministic rerun on stored `.eml` artifact. |
+| `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment (returns explicit unavailable state if unconfigured). |
+| `GET` | `/api/v1/investigations/{id}/ai-reports` | viewer | Public validated AI audit outputs (excludes raw provider prompt/response payloads). |
+| `POST` | `/api/v1/investigations/{id}/enrich` | analyst | Threat-intel enrichment with private/internal SSRF safety gates (`mock` provider by default). |
+| `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON or CSP-sandboxed sanitized HTML. |
+| `GET` | `/api/v1/brain/status` | viewer | Verified `skops` model metadata (`model_version`, `model_sha256`), ensemble weights, and runtime threat memory stats. |
+| `GET` | `/api/v1/brain/explain/{id}` | viewer | Top feature attributions and rule signals for stored investigation artifact (`404` if `STORE_RAW_EMAIL=false` skipped disk retention). |
+| `POST` | `/api/v1/brain/retrain` | admin | Schedules background model training job carrying caller `request_id`. |
+| `POST` | `/api/v1/auth/keys` | admin | Create a database-backed salted SHA-256 API key (`viewer`/`analyst`/`admin`); plaintext secret returned once. |
+| `GET` | `/api/v1/auth/keys` | admin | List paginated API key metadata (never returns raw keys or hashes). |
+| `POST` | `/api/v1/auth/keys/{key_id}/rotate` | admin | Rotate secret and issue a replacement key. |
+| `POST` | `/api/v1/auth/keys/{key_id}/revoke` | admin | Revoke key immediately. |
 
-### `POST /api/v1/investigations`
+### `POST /api/v1/investigations` Notes
 
-Multipart form field: `file`, with a filename ending in `.eml`. The body is
-bounded by `MAX_UPLOAD_SIZE` (default 10 MiB), empty files are rejected, and
-the message is parsed before it is persisted. Successful responses are `200`
-and match `InvestigationDetailResponse`. Invalid extension/empty content
-returns `400`; an oversized body returns `413`; parse/storage failures return
-`400` or `500` respectively.
+- Validates `.eml` extension and streams body up to `MAX_UPLOAD_SIZE` (default 10 MiB; returns `413` if exceeded).
+- Parses deterministically **before** writing artifacts to disk so malformed emails, deep MIME bombs, excessive part counts, parse timeouts, or zip/gzip decompression bombs fail cleanly (`400`) without orphaned files.
+- When `STORE_RAW_EMAIL=false`, computes SHA-256 and parses without persisting raw `.eml` bytes to disk (`file_path=""`).
+- Deterministic scoring sets `Investigation.verdict`, `Investigation.risk_score`, `Investigation.score_breakdown`, and `score_version`. Brain v2 (`model.skops` + rule signals + runtime memory) appends advisory summary metadata without overriding deterministic verdict/risk score.
 
-### Investigation response
+## Current Limitations (Tracked for Phases 3–8)
 
-`InvestigationResponse` contains `id`, `external_id`, `status`, `subject`,
-`sender`, `verdict`, `risk_score`, `confidence`, `confidence_level`, `summary`,
-`score_breakdown`, `score_version`, `analysis_warnings`, `created_at`, and
-`updated_at`. Detail responses additionally contain `artifacts`, `indicators`,
-`auth_results`, `hops`, `evidence`, `findings`, `timeline`, `analysis_stages`,
-and `ai_audits`.
+- Single-tenant database schema (multi-organization tenant isolation, OIDC login, and append-only audit log land in **Phase 3**).
+- Synchronous request-path analysis on upload/rerun (Redis durable job queue & worker isolation land in **Phase 4**).
+- Manual `.eml` / CLI upload & folder watcher only (M365, Gmail, and IMAP ingestion connectors land in **Phase 5**).
+- Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with unified `{error, code, request_id}` envelopes and `/ready` schema until **Phase 8**.
 
-### `GET /api/v1/investigations`
-
-Query parameters: `skip >= 0`, `1 <= limit <= 100`, optional exact lowercase
-`verdict` and `status`. Response is `{ "total": number, "items": [...] }`.
-
-### Rerun, AI, enrichment, reports
-
-`POST /{id}/analyze` reruns deterministic analysis synchronously and replaces
-prior deterministic findings/evidence/timeline/stages. `POST /{id}/ai-analysis`
-adds schema-validated, evidence-referenced AI audit records; deterministic
-results remain authoritative. `GET /{id}/ai-reports` returns validated public
-outputs and excludes stored raw provider output. `POST /{id}/enrich` uses the
-configured provider boundary; the current default is deterministic mock
-enrichment and private/internal targets are safety-gated. Reports support JSON
-or sanitized, sandboxed HTML.
-
-## Operational limitations
-
-The current backend has no mailbox synchronization or Gmail OAuth, no
-per-user identity/ownership model, and no multi-tenant data isolation. Any
-authenticated viewer can read investigations in the configured database.
-Implement a real identity and tenant/ownership model before exposing this
-service to multiple organizations. The API is synchronous for analysis and
-there is no live inbox status stream.
-
-## Development checks
+## Verification Commands
 
 ```bash
 cd apps/api
-python -m pytest -q
-python -m pytest app/tests/test_security_hardening.py app/tests/test_phase1.py -q
+pytest -v
+ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
 ```
-
-Use `.env.example` as a placeholder-only template. Never commit provider keys,
-API keys, database passwords, or real email artifacts.

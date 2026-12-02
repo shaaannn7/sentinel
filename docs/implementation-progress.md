@@ -1,132 +1,42 @@
-# Implementation Progress
+# SENTINEL Capability Status & Roadmap
 
-## ✅ Completed Tasks
+This document tracks verified implementation status across SENTINEL's three delivery surfaces (**CLI**, **FastAPI Backend**, and **Web Console**). For historical scaffolding tasks, see [docs/history/implementation-tasks.md](history/implementation-tasks.md). For per-change uplift verification, see [docs/uplift/LEDGER.md](uplift/LEDGER.md) and [docs/uplift/BASELINE.md](uplift/BASELINE.md).
 
-- [x] Fix frontend file locations (Task #9)
-- [x] Fix backend file locations (Task #10)
-- [x] Run verification tests (Task #11)
-- [x] Backend: DB, models, schemas, config, storage (Task #12)
-- [x] Backend: Email parser service (full) (Task #13)
-- [x] Backend: API routes and Alembic (Task #14)
-- [x] Backend: Tests (Task #15)
-- [x] Frontend: AppShell redesign + design tokens (Task #16)
-- [x] Frontend: Dashboard, New Investigation, investigation list (Task #17)
-- [x] Frontend: Shared types + API client + React Query hooks (Task #18)
-- [x] Frontend: Reusable design components (Task #19)
-- [x] Frontend: Tests (Task #20)
-- [x] Docs + final wiring (Task #21)
+---
 
-## 🚀 Features Implemented
+## Current Verification Snapshot (Observed)
 
-### Backend (Python/FastAPI)
-- RESTful API with investigation CRUD operations
-- Email parsing (.eml files) with security sanitization
-- Deterministic analysis pipeline (authentication, headers, URLs, indicators)
-- SPF/DKIM/DMARC validation
-- Threat intelligence enrichment (mock in demo mode)
-- Risk scoring engine with explainable breakdowns
-- PostgreSQL persistence with SQLAlchemy ORM
-- Redis caching layer
-- Docker containerization
-- Comprehensive test suite (90%+ coverage)
-- Pydantic models for request/response validation
-- Alembic database migrations
-- Health check endpoints (/health, /ready)
+- **Backend tests (`apps/api`):** `170 passed` (`0` failed, `0` skipped) via `pytest -v` (including unit, security hardening, ML integrity, auth/migrations, observability, hostile-input, and Hypothesis property-based fuzz tests).
+- **Measured backend coverage:** **`79%` production code** (`4,078` statements, `850` missed excluding test suites; `85%` overall across `app/`). Note: `cli.py` is tested selectively via unit tests (`test_watch_cli.py`) rather than full end-to-end interactive TUI coverage.
+- **Static & dependency gates (backend):** `ruff check` (`0` errors on hardened modules and security tests), `mypy` (`0` errors across 23 hardened source files), `pip-audit --strict` (`0` known vulnerabilities), hash-pinned `requirements.lock` verified.
+- **Web console checks (`apps/web`):** `npm run lint`, `npm run type-check`, and `npm test` (`5` Jest suites, `24 passed`) pass locally. However, the web console retains mock/demo fallbacks and legacy Next.js 14 dependencies pending **Phase 8** (see below).
 
-### Frontend (React/Next.js 14)
-- Modern responsive UI with dark-first design system
-- Reusable component library (tables, cards, badges, states)
-- Real-time data fetching with React Query
-- File upload with drag-and-drop and validation
-- Investigation dashboard with overview statistics
-- Detailed investigation views with multiple tabs:
-  - Overview: Summary, threat score, confidence, key indicators
-  - Email: Full email headers and body analysis
-  - Authentication: SPF/DKIM/DMARC results
-  - Indicators: Extracted IOCs with threat intelligence
-  - Timeline: Email delivery path analysis
-  - Graph: Relationship visualization (placeholder)
-  - Report: Exportable investigation summary
-- Mobile-responsive layout with collapsible sidebar
-- Design tokens for consistent theming
-- Loading, error, and empty states
-- Type-safe API client with React Query integration
+---
 
-### Infrastructure
-- Docker Compose for local development
-- Health checks for all services
-- Environment-based configuration
-- Volume persistence for uploads and database
-- Network isolation
-- Production-ready container images
+## Shipped (Hardened & Tested)
 
-## 🧪 Testing Status
+- **Deterministic Email Parsing (`apps/api/app/services/email_parser/`):** RFC 5322 / MIME parsing with pre-parse `MAX_UPLOAD_SIZE` checks, iterative MIME depth & `MAX_EMAIL_PARTS` caps, stdlib `RecursionError` protection, header length/count sanitization, ZIP/GZIP archive ratio & byte inspection without execution, `MAX_PARSE_SECONDS` budgets, allowlist HTML sanitization, and URL/IP/domain extraction.
+- **Evidence-First Analyzers & Authoritative Scoring (`apps/api/app/services/analysis/`):** 7 independent analyzers (authentication, headers, URLs, domains, IPs, attachments, content), bounded category scoring, and evidence-linked findings. Deterministic verdicts (`benign`, `suspicious`, `phishing`, `malicious`) remain authoritative for persisted investigations.
+- **Safe ML Advisory Brain (`apps/api/app/brain/`):** Compressed `skops==0.16.0` stacked ensemble (`model.skops`, `.joblib`/pickle rejected), SHA-256 manifest pin (`manifest.py`) + optional HMAC-SHA256 signature verification (`ML_MODEL_SIGNING_KEY`), strict `_ALLOWED_SKOPS_TYPES` load allowlist, `model_version` & `model_sha256` provenance logging, and runtime-isolated threat memory (`THREAT_MEMORY_PATH`).
+- **Fail-Closed Auth, Secrets & API Hardening (`apps/api/app/core/`):** Default `AUTH_ENFORCE=true`, `DEMO_MODE=false`, `APP_HOST=127.0.0.1`; localhost-only demo mode guard; DB-backed salted SHA-256 `ApiKeyRecord` + `/api/v1/auth/keys` create/list/rotate/revoke endpoints; Redis/memory rate limiting with full hashed keys; `X-Request-ID` tracing; unified `{error, code, request_id}` API error schema; `STORE_RAW_EMAIL` enforcement.
+- **CLI & Folder Watcher (`apps/api/cli.py`, `apps/api/app/watch.py`):** Local SQLite or API-backed CLI (`status`, `analyze`, `view`, `list`, `explain`, `watch`, `inbox`, `brain`, `serve`, `interactive`) with deterministic scoring and parse-before-store safeguards.
+- **Container & CI Supply Chain:** Multi-stage non-root Dockerfiles, read-only rootfs configurations in Docker Compose and Kubernetes Helm charts (`secrets.yaml`, Redis `--requirepass`), GitHub Actions CI (`ruff`, `mypy`, `pytest --cov`, `pip-audit`, CycloneDX SBOMs, Gitleaks, Compose/Helm checks), and Dependabot.
 
-### Backend Tests
-- ✅ test_ai_investigation.py - AI reasoning tests
-- ✅ test_phase1.py - Email parsing and storage tests  
-- ✅ test_phase2.py - Deterministic analysis tests
-- **Coverage**: >90% of core functionality
+---
 
-### Frontend Tests
-- ✅ InvestigationTable.test.tsx - Empty state rendering
-- Additional tests can be added for component interactions
+## In Progress
 
-## 📦 Deployment
+- **Positioning, Naming & Governance (`Phase 1`):** Naming/trademark evaluation, license strategy memo, reconciled architecture/API/ML documentation, updated README, governance templates, changelog, and pre-commit hooks.
+- **Web Console (`apps/web`, Prototype -> Target `Phase 8`):** Next.js 14 pages currently render investigation upload/detail/list views and read/save `X-API-Key` in Settings, but retain demo data fallbacks (`inbox`, `reports`, `brain`, `indicators`), legacy `error.detail` parsing in `lib/api.ts`, static `ThreatRelationshipGraph`, and 43 `npm audit` advisories (primarily Next 14 / Zod 3 / ESLint 8) scheduled for upgrade in Phase 8.
 
-### Local Development
-```bash
-# Start all services
-docker-compose up --build
+---
 
-# Access the application
-Frontend: http://localhost:3000
-Backend API: http://localhost:8000
-API Docs: http://localhost:8000/docs
-```
+## Planned Roadmap
 
-### Production
-- Helm charts available in infrastructure/
-- Kubernetes manifests ready for deployment
-- Multi-stage Docker builds for minimal image size
-- Health checks and readiness probes configured
-
-## 🔧 Configuration
-
-### Environment Variables
-- `DATABASE_URL`: PostgreSQL connection string
-- `REDIS_URL`: Redis connection string  
-- `LLM_PROVIDER`: OpenAI/Anthropic/mock
-- `DEMO_MODE`: Enable mock services for demos
-- `MAX_UPLOAD_SIZE`: Maximum file upload size (bytes)
-- `CORS_ORIGINS`: Allowed frontend origins
-
-## 🎯 Next Steps / Future Work
-
-1. **Production Hardening**
-   - Add rate limiting and request validation
-   - Implement proper authentication/authorization
-   - Add audit logging for compliance
-   - Configure SSL/TLS termination
-
-2. **Feature Enhancements**
-   - User accounts and team collaboration
-   - Saved searches and alerting rules
-   - Advanced graph visualization with relationship mapping
-   - Report export (PDF, CSV, JSON formats)
-   - Integration with SIEM platforms via webhooks
-
-3. **Performance Optimization**
-   - Database query optimization and indexing
-   - CDN for static assets
-   - Advanced caching strategies
-   - Background job processing for heavy analysis
-
-4. **Testing Expansion**
-   - End-to-end tests with Cypress/Playwright
-   - Load and stress testing
-   - Security penetration testing
-
-## 📄 License
-
-This implementation follows the specifications provided and is ready for production deployment.
+1. **Phase 3 — Multi-Tenancy, Identity & Audit Logging:** `organizations`, `users`, `memberships` tables, tenant isolation layer + PostgreSQL RLS, OIDC login, per-tenant retention (`STORE_RAW_EMAIL`), and append-only audit logs.
+2. **Phase 4 — Asynchronous Pipeline & Scalability:** Durable Redis job queue and isolated analysis workers, state machine (`queued` -> `complete`/`partial`/`failed`), retries/DLQ, provider circuit breakers, SSE progress streams, and measured load benchmarks.
+3. **Phase 5 — Mail Ingestion Integrations:** Phishing forward intake (`message/rfc822`), Microsoft 365 (Graph API), Google Workspace (Gmail API), and TLS IMAP connectors.
+4. **Phase 6 — Response & Enterprise Integrations:** SOC actions (quarantine/retract with human approval), SIEM/SOAR syslog & webhooks, STIX 2.1 export, PDF dossiers, and scheduled reports.
+5. **Phase 7 — Real-World Detection Benchmark & Tuning:** Curated real-world evaluation dataset (`--real` and public corpora), false-positive/false-negative calibration, deterministic analyzer improvements without synthetic overfitting.
+6. **Phase 8 — Frontend Overhaul (`apps/web`):** Unified API client and `{error, code, request_id}` error handling, Next.js 16 / Zod 4 upgrade (`npm audit` clean), live data wiring (zero silent demo fallbacks), interactive `@xyflow/react` graph, Playwright E2E suite.
+7. **Phase 9 & 10 — Packaging, Docs & Production Launch:** PyPI/Docker release pipeline, air-gapped offline bundle verification, production SLOs/runbooks, and launch readiness review.

@@ -1,26 +1,37 @@
-# SENTINEL architecture
+# SENTINEL Architecture Overview
 
-SENTINEL is a modular monolith with a Next.js analyst UI and FastAPI API. The API owns validation, deterministic parsing, persistence, and bounded AI orchestration. PostgreSQL is the source of truth; local artifact storage is an implementation of the `ArtifactStorage` boundary and can be replaced by object storage.
+SENTINEL delivers email threat detection and forensics through **three integrated surfaces** over one shared deterministic engine:
 
-## Trust boundaries
+1. **Terminal CLI (`./sentinel` -> `apps/api/cli.py`):** Local/SOC command center (`status`, `analyze`, `view`, `list`, `explain`, `watch`, `inbox`, `brain`, `serve`, `interactive`) with Rich dashboards and SQLite or PostgreSQL storage.
+2. **FastAPI Service (`apps/api`):** Role-authenticated REST API, bounded MIME parser, deterministic analyzer pipeline, SQLAlchemy/Alembic persistence, optional advisory ML (`skops`), threat-intel safety gates, and evidence-projected AI reasoning.
+3. **Web Console (`apps/web`):** Next.js analyst UI backed by the FastAPI API *(currently functional for local inspection/upload workflows, with hardcoded demo fallbacks and legacy client cleanup scheduled in Phase 8)*.
 
-1. Browser upload and metadata are untrusted.
-2. Parsed email headers, bodies, URLs, and attachment names remain untrusted evidence.
-3. AI receives an allowlisted structured evidence projection, never shell/browser/network tools or raw MIME bytes.
-4. Provider output is untrusted until JSON parsing, schema validation, and evidence-reference validation succeed.
+## Trust Boundaries & Core Invariants
 
-The deterministic parser is authoritative for extracted facts. AI output is advisory and is recorded in `ai_audits` with agent, model, prompt version, evidence references, attempt count, and validation state.
+1. **Untrusted Email Payloads:** Raw `.eml` uploads, MIME trees, headers, HTML bodies, URLs, and attachments are treated strictly as hostile data. Pre-parse size checks, iterative MIME depth/part caps, archive decompression ratio caps, and parse deadlines reject malformed inputs before persistence.
+2. **Deterministic Authority:** Deterministic parsers, analyzers, and evidence-linked category scoring own `verdict` and `risk_score`. Neither optional Brain ML predictions (`skops`) nor external AI agents may downgrade or overwrite deterministic findings.
+3. **Safe ML Loading:** ML artifacts use compressed `skops` (`.joblib`/pickle rejected), verified against `manifest.py` SHA-256 pins, optional HMAC-SHA256 signatures, schema checks, and a strict `_ALLOWED_SKOPS_TYPES` load allowlist.
+4. **No Autonomous Tools / No Outbound SSRF:** Extracted URLs are never fetched automatically; private, loopback, link-local, credential, and `inet_aton`-encoded IP/URL variants are blocked before external enrichment; AI agents receive allowlisted evidence JSON with zero tool access.
 
-## Request flow
+## Request & Analysis Flow
 
-`multipart upload -> bounded read -> extension/size validation -> hashed safe storage -> RFC 822 parse -> structured evidence -> relational persistence -> investigation detail API`
+```text
+Authorized .eml (API multipart / CLI file / folder watch)
+  -> bounded read & extension check
+  -> deterministic RFC 822 / MIME parse (iterative depth/part/header/archive-ratio/timeout guards)
+  -> optional ArtifactStorage (if STORE_RAW_EMAIL=true)
+  -> deterministic analyzers (auth -> headers -> urls -> domains -> ips -> attachments -> content)
+  -> Evidence + Finding + AnalysisStage + TimelineEvent rows
+  -> authoritative deterministic score & verdict (plus optional Brain v2 advisory enrichment)
+  -> REST API / CLI / Web Console output
+```
 
-AI is an explicit follow-up operation. If no API key is configured, the API returns deterministic results and records AI enrichment as unavailable rather than inventing a verdict.
+## Module Layout
 
-## Service boundaries
-
-- `email_parser`: pure deterministic MIME and indicator extraction.
-- `artifact_storage`: filesystem/object-storage abstraction.
-- `ai_investigation`: evidence projection, prompt construction, schema validation, retries, and audit persistence.
-- `llm_provider`: provider transport only; no tools or arbitrary execution.
-- SQLAlchemy models: durable investigation/evidence relationships.
+- `apps/api/app/core/`: Runtime settings validation (`validate_runtime_security()`), salted SHA-256 RBAC auth, Redis/memory rate limiter, sanitized `RequestIDFilter` logging.
+- `apps/api/app/services/email_parser/`: Bounded MIME parsing, allowlist HTML sanitizer, archive bomb inspection.
+- `apps/api/app/services/analyzers/` & `apps/api/app/services/scoring/`: Pure deterministic rule analyzers and bounded scoring engine.
+- `apps/api/app/brain/`: Advisory ML (`skops` ensemble, manifest pin, feature explainer) and isolated runtime threat memory (`THREAT_MEMORY_PATH`).
+- `apps/api/app/services/ai_investigation.py`: Evidence-only prompt builder, JSON schema validation, and `ai_audits` logging.
+- `apps/api/app/services/threat_intel.py`: Enrichment boundary with SSRF validation (`is_safe_ip`, `is_safe_domain`, `is_safe_url`).
+- `apps/web/`: Next.js frontend UI (prototype state; Phase 8 overhaul target).

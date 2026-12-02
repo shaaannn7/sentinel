@@ -1,5 +1,7 @@
 # Executed ML validation report
 
+> **Historical Baseline Note:** The run recorded below reflects the pre-uplift synthetic evaluation against the legacy `model.joblib` hash. Current production artifacts use `apps/api/app/brain/ml/model.skops` pinned in `apps/api/app/brain/ml/manifest.py`; real-world benchmark evaluation is scheduled in **Phase 7**.
+
 Command executed from `apps/api`:
 
 ```bash

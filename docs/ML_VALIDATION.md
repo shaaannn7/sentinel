@@ -21,7 +21,7 @@ python -m app.brain.training.evaluate --samples 100 --output /tmp/sentinel-ml-ev
 This command is bounded for a laptop, uses seed `42`, keeps train/validation/test
 splits separate, removes exact and near-duplicate feature rows before splitting,
 and compares Logistic Regression, Random Forest, and the existing stacked
-ensemble. It never writes `model.joblib` or changes the API model. The report
+ensemble. It never writes `model.skops` or changes the API model. The report
 contains source metadata, checksums, label distribution, manifests sizes,
 package versions, per-class precision/recall/F1, macro F1, confusion matrices,
 false-safe errors, inference latency, and the current production artifact hash.
@@ -45,10 +45,7 @@ added. No synthetic-only fallback is permitted when `--real` is requested.
 ## Training and artifact safety
 
 Retraining remains an explicit CLI/admin action. API startup does not train.
-Before deserialization, the model SHA-256, metadata presence, feature count,
-and feature schema are checked. A failed load is surfaced in `/api/v1/brain/status`
-and the ensemble falls back to deterministic scoring rather than creating a
-replacement artifact.
+Before deserialization, `BrainClassifier` rejects non-`.skops` (`pickle`/`joblib`) files, checks `model_meta.json` SHA-256 and pinned `manifest.py` / `ML_MODEL_SHA256` hashes, verifies optional HMAC-SHA256 metadata signatures (`ML_MODEL_SIGNING_KEY`), validates feature count/schema, and enforces `_ALLOWED_SKOPS_TYPES` before calling `skops.io.load`. Every `Brain.analyse` log line and `report["ml"]` payload records `model_version` and `model_sha256`. A failed load surfaces in `/api/v1/brain/status` without falling back to synthetic auto-training, while the deterministic rule/scoring pipeline remains authoritative for investigations.
 
 ## Next milestone: inbox integration
 
