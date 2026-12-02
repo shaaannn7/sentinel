@@ -91,12 +91,13 @@ def _extract_token(
 def _env_key_hashes() -> list[tuple[UserRole, str, str]]:
     """Build normalized SHA-256 hash descriptors from environment settings."""
     entries: list[tuple[UserRole, str, str]] = []
-    for role, key_name, raw_val, hash_val in (
+    role_sources: tuple[tuple[UserRole, str, str, str], ...] = (
         ("admin", "admin", settings.ADMIN_API_KEY, settings.ADMIN_API_KEY_HASH),
         ("analyst", "analyst", settings.ANALYST_API_KEY, settings.ANALYST_API_KEY_HASH),
         ("viewer", "viewer", settings.VIEWER_API_KEY, settings.VIEWER_API_KEY_HASH),
         ("analyst", "legacy", settings.API_AUTH_KEY, ""),
-    ):
+    )
+    for role, key_name, raw_val, hash_val in role_sources:
         if hash_val and hash_val.strip():
             entries.append((role, f"{key_name}-hash", hash_val.strip()))
         if raw_val and raw_val.strip():

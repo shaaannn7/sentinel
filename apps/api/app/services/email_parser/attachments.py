@@ -28,14 +28,13 @@ _MAGIC = {
     b"<html": "HTML",
     b"#!/": "SCRIPT",
     b"<svg": "SVG",
-    b"MZ": "DOS",
 }
 
 
 # Suspicious extensions / magic combos
 _SUSPICIOUS_EXT = {
     "exe", "bat", "cmd", "com", "cpl", "dll", "msi", "msp", "scr", "vbs", "js",
-    "jse", "wsf", "wsh", "ps1", "psm1", "jar", "hta", "scr", "lnk", "reg",
+    "jse", "wsf", "wsh", "ps1", "psm1", "jar", "hta", "lnk", "reg",
     "html", "htm", "svg", "iso", "img", "vhd",
 }
 

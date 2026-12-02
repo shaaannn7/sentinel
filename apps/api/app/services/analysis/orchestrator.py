@@ -42,7 +42,7 @@ def run(parsed: ParsedEmail, investigation_id: str | None = None, db: Session | 
     stage_names = ("AUTHENTICATION_ANALYSIS", "HEADER_ANALYSIS", "URL_ANALYSIS", "DOMAIN_ANALYSIS",
                    "IP_ANALYSIS", "ATTACHMENT_ANALYSIS", "CONTENT_ANALYSIS")
     stage_records = []
-    for function, stage in zip(functions, stage_names):
+    for function, stage in zip(functions, stage_names, strict=True):
         started = datetime.now(timezone.utc)
         logger.info("analysis_stage_started", extra={"investigation_id": investigation_id, "stage": stage})
         try:

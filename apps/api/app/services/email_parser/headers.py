@@ -2,7 +2,7 @@
 
 import re
 from typing import Optional
-from email.utils import parseaddr, getaddresses
+from email.utils import getaddresses
 
 from app.services.email_parser.models import EmailHeader, AuthenticationResult, ReceivedHop
 

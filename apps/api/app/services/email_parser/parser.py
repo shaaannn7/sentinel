@@ -144,7 +144,7 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
     combined_text = (plain_body or "") + "\n" + strip_html(html_body or "") + "\n" + header_text
     urls = extract_urls(combined_text)[:max_urls]
 
-    indicators = []
+    indicators: list[Indicator] = []
     for url in urls:
         if len(indicators) >= max_indicators:
             break

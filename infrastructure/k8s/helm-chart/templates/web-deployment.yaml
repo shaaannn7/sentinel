@@ -33,6 +33,8 @@ spec:
               containerPort: {{ .Values.web.service.port }}
               protocol: TCP
           env:
+            - name: NEXT_TELEMETRY_DISABLED
+              value: "1"
             - name: NEXT_PUBLIC_API_URL
               value: {{ .Values.web.env.NEXT_PUBLIC_API_URL | quote }}
           livenessProbe:
@@ -49,6 +51,18 @@ spec:
             periodSeconds: 5
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 128Mi
       {{- with .Values.web.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

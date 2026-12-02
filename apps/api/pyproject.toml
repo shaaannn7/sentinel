@@ -1,0 +1,27 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "S"]
+ignore = ["B008", "E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/tests/**/*.py" = ["S101", "S104", "S105", "S106"]
+"app/brain/tests/**/*.py" = ["S101", "S104", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "."
+explicit_package_bases = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "app.brain.rules.*",
+    "app.models.investigation",
+    "app.services.scoring.*",
+]
+ignore_errors = true

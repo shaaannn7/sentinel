@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -340,7 +339,10 @@ class ThreatIntelProvider:
     def _timestamp_from_digest(hex_slice: str, base_year: int) -> str:
         """Turn an 8-hex-char slice into a stable ISO-8601 UTC timestamp."""
         days_offset = int(hex_slice, 16) % 3650
-        seconds_offset = int(hashlib.md5(hex_slice.encode("utf-8")).hexdigest()[:8], 16) % 86_400
+        seconds_offset = (
+            int(hashlib.md5(hex_slice.encode("utf-8"), usedforsecurity=False).hexdigest()[:8], 16)
+            % 86_400
+        )
         ts = datetime(base_year, 1, 1, tzinfo=timezone.utc).timestamp() + (
             days_offset * 86_400 + seconds_offset
         )

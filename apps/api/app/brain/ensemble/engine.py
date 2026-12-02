@@ -51,7 +51,7 @@ class EnsembleEngine:
 
     def __init__(self) -> None:
         # Lazy-load the ML classifier to avoid slowing startup
-        self._clf = None
+        self._clf: Any = None
 
     def _get_clf(self):
         if self._clf is None:

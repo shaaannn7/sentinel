@@ -40,7 +40,7 @@ class RequestIDFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not getattr(record, "request_id", None):
-            setattr(record, "request_id", get_request_id() or "-")
+            record.request_id = get_request_id() or "-"
         return True
 
 
@@ -82,7 +82,7 @@ class JSONFormatter(logging.Formatter):
         if req_id and req_id != "-":
             log_obj["request_id"] = req_id
         if hasattr(record, "investigation_id"):
-            log_obj["investigation_id"] = getattr(record, "investigation_id")
+            log_obj["investigation_id"] = record.investigation_id
         if record.exc_info:
             log_obj["exception"] = self.formatException(record.exc_info)
         return json.dumps(log_obj)

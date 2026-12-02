@@ -6,9 +6,16 @@ services:
     container_name: sentinel-api
     ports:
       - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
     environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      UPLOAD_DIR: /tmp/sentinel/uploads
       APP_HOST: 0.0.0.0
       DATABASE_URL: postgresql+psycopg2://sentinel:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/sentinel
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379/0
@@ -50,9 +57,16 @@ services:
     container_name: sentinel-web
     ports:
       - "127.0.0.1:3000:3000"
+    read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,noexec,nosuid,size=64m
     environment:
+      NEXT_TELEMETRY_DISABLED: "1"
       NEXT_PUBLIC_API_URL: http://localhost:8000
     depends_on:
       api:

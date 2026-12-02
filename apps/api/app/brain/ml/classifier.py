@@ -24,26 +24,23 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 import numpy as np
 import sklearn
 import skops.io as sio
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     RandomForestClassifier,
     StackingClassifier,
-    VotingClassifier,
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, confusion_matrix
-from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
+from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -204,7 +201,6 @@ def train(
 
     # Evaluation
     y_pred = pipe.predict(X_test)
-    y_proba = pipe.predict_proba(X_test)
 
     report_dict = classification_report(
         y_test, y_pred,
@@ -377,7 +373,7 @@ class BrainClassifier:
         # engine remains the authority for persisted investigations, but this
         # guard makes standalone ML predictions safe for analyst workflows.
         from app.brain.features import FEATURE_NAMES
-        features = dict(zip(FEATURE_NAMES, vec.tolist()))
+        features = dict(zip(FEATURE_NAMES, vec.tolist(), strict=True))
         phishing_signal = (
             features.get("credential_match_count", 0) > 0
             and (

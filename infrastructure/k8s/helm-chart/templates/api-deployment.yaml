@@ -33,6 +33,10 @@ spec:
               containerPort: {{ .Values.api.service.port }}
               protocol: TCP
           env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: UPLOAD_DIR
+              value: "/tmp/sentinel/uploads"
             - name: APP_HOST
               value: {{ .Values.api.env.APP_HOST | quote }}
             - name: DATABASE_URL
@@ -90,6 +94,13 @@ spec:
             periodSeconds: 5
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

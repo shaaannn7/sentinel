@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   backend-test:
-    name: Backend Tests & Security Suite
+    name: Backend Lint, Types, Tests, Audit & SBOM
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -17,23 +20,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: 'pip'
 
-      - name: Install dependencies
+      - name: Install hash-locked dependencies and tooling
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --no-cache-dir --no-deps --require-hashes -r requirements.lock
+          pip install --no-cache-dir -r requirements-dev.txt
 
-      - name: Run Pytest Suite
+      - name: Ruff Lint & Security Checks
         run: |
-          pytest -v
+          ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py app/tests/test_auth_and_secrets.py app/tests/test_core_pipeline_fixes.py app/tests/test_observability_errors_ratelimit.py app/tests/test_ml_integrity.py app/tests/test_hostile_inputs.py app/tests/test_watch_cli.py
+
+      - name: Mypy Type Check (Hardened Modules)
+        run: |
+          mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+
+      - name: Run Pytest & Coverage Suite
+        run: |
+          pytest -v --cov=app --cov-report=term-missing --cov-fail-under=75
+
+      - name: Audit Python Dependencies & Generate CycloneDX SBOM
+        run: |
+          pip-audit -r requirements.txt --strict
+          pip-audit -r requirements.lock --no-deps --disable-pip -f cyclonedx-json -o sbom-backend.json
+
+      - name: Upload Backend SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-backend
+          path: apps/api/sbom-backend.json
 
   frontend-test:
-    name: Frontend Lint, Typecheck, Test & Build
+    name: Frontend Audit, Lint, Typecheck, Test, Build & SBOM
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -52,6 +75,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high --json > npm-audit-report.json || true
+
       - name: Lint
         run: npm run lint
 
@@ -64,23 +90,74 @@ jobs:
       - name: Next.js Production Build
         run: npm run build
 
+      - name: Generate CycloneDX SBOM
+        run: npm sbom --sbom-format=cyclonedx --package-lock-only > sbom-frontend.json
+
+      - name: Upload Frontend SBOM & Audit Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-frontend
+          path: |
+            apps/web/sbom-frontend.json
+            apps/web/npm-audit-report.json
+
+  secret-scan:
+    name: Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify no tracked env secrets or weak placeholders
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "Tracked .env file detected"
+            exit 1
+          fi
+          if grep -rn "change_me_" docker-compose.yml infrastructure/k8s/helm-chart/values.yaml .env.example; then
+            echo "Default change_me placeholder found in deployment configuration"
+            exit 1
+          fi
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   infra-validation:
-    name: Docker Compose & Helm Chart Verification
+    name: Docker Compose & Helm Security Verification
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Docker Compose Configuration
-        run: docker compose config
+      - name: Validate Docker Compose Configuration (with explicit secrets)
+        env:
+          POSTGRES_PASSWORD: ci-test-postgres-secret-value
+          REDIS_PASSWORD: ci-test-redis-secret-value
+          ADMIN_API_KEY: ci-test-admin-api-key-value
+          ANALYST_API_KEY: ci-test-analyst-api-key-value
+          VIEWER_API_KEY: ci-test-viewer-api-key-value
+        run: docker compose config >/dev/null
 
       - name: Set up Helm
         uses: azure/setup-helm@v4
         with:
           version: v3.14.0
 
-      - name: Lint Helm Chart
-        run: helm lint infrastructure/k8s/helm-chart
+      - name: Verify Helm Chart Fails Closed Without Secrets
+        run: |
+          if helm template sentinel-test infrastructure/k8s/helm-chart >/dev/null 2>&1; then
+            echo "Expected Helm chart rendering to fail when required secrets are unset"
+            exit 1
+          fi
 
-      - name: Render Helm Templates
-        run: helm template sentinel-test infrastructure/k8s/helm-chart
+      - name: Lint & Render Helm Chart With Explicit Secrets
+        run: |
+          helm lint infrastructure/k8s/helm-chart \
+            --set secrets.existingSecret=sentinel-ci-secrets
+          rendered=$(helm template sentinel-test infrastructure/k8s/helm-chart \
+            --set secrets.existingSecret=sentinel-ci-secrets)
+          echo "$rendered" | grep -q "readOnlyRootFilesystem: true"
+          echo "$rendered" | grep -q "secretKeyRef"
