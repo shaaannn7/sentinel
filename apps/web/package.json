@@ -6,8 +6,8 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
-    "type-check": "tsc --noEmit",
+    "lint": "eslint pages src --ext .ts,.tsx --no-cache",
+    "type-check": "tsc --noEmit --incremental false",
     "test": "jest",
     "test:watch": "jest --watch"
   },

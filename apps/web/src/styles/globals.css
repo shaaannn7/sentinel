@@ -3,44 +3,54 @@
 @tailwind utilities;
 
 :root {
-  --bg-primary: #080b14;
-  --bg-secondary: #0d1220;
-  --bg-tertiary: #131b2d;
-  --bg-elevated: #18233a;
-  --border-subtle: #18243a;
-  --border-color: #22304a;
-  --border-strong: #33466a;
+  /* Obsidian Command Core Surface Palette */
+  --bg-primary: #0B0F14;
+  --bg-secondary: #111720;
+  --bg-tertiary: #151D28;
+  --bg-elevated: #1B2532;
+  --bg-hover: #1B2532;
 
-  /* Text */
-  --text-primary: #f4f7ff;
-  --text-secondary: #a7b2c9;
-  --text-tertiary: #71809c;
-  --text-muted: #52617c;
+  /* Borders */
+  --border-subtle: #1C2634;
+  --border-color: #26313F;
+  --border-strong: #344355;
 
-  /* Severity palette — restrained, security-ops */
-  --accent-cyan: #57d8ff;
-  --accent-amber: #f8c76a;
-  --accent-green: #5ee6a8;
-  --accent-red: #ff7084;
-  --accent-purple: #9e8cff;
+  /* Text Typography */
+  --text-primary: #F2F5F8;
+  --text-secondary: #A7B3C2;
+  --text-tertiary: #8A97A6;
+  --text-muted: #7D8B9B;
 
-  /* Severity semantic tokens */
-  --severity-low: #00ff88;
-  --severity-medium: #ffb800;
-  --severity-high: #ff7a00;
-  --severity-critical: #ff4444;
+  /* Semantic Accents */
+  --accent-primary: #72E3C4;
+  --accent-cyan: #72E3C4;
+  --accent-mint: #72E3C4;
+  --accent-blue: #38BDF8;
+  --accent-amber: #F59E0B;
+  --accent-green: #10B981;
+  --accent-red: #EF4444;
+  --accent-purple: #A78BFA;
 
-  /* Verdict tokens */
-  --verdict-benign: #00ff88;
-  --verdict-suspicious: #ffb800;
-  --verdict-malicious: #ff4444;
-  --verdict-unknown: #6b6b7b;
+  /* Severity Semantic Tokens */
+  --severity-low: #10B981;
+  --severity-medium: #F59E0B;
+  --severity-high: #F97316;
+  --severity-critical: #EF4444;
 
-  /* Status tokens */
-  --status-pending: #a0a0b0;
-  --status-processing: #00d4ff;
-  --status-completed: #00ff88;
-  --status-failed: #ff4444;
+  /* 5 Classification Verdicts */
+  --verdict-safe: #10B981;
+  --verdict-benign: #10B981;
+  --verdict-suspicious: #F59E0B;
+  --verdict-spam: #FBBF24;
+  --verdict-phishing: #F97316;
+  --verdict-malicious: #EF4444;
+  --verdict-unknown: #64748B;
+
+  /* Status Tokens */
+  --status-pending: #94A3B8;
+  --status-processing: #38BDF8;
+  --status-completed: #10B981;
+  --status-failed: #EF4444;
 }
 
 * {
@@ -53,7 +63,7 @@ html, body, #__next {
   height: 100%;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -62,25 +72,27 @@ body {
   font-size: 14px;
   line-height: 1.5;
   background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow-x: hidden;
 }
 
-/* Focus ring — consistent across components */
+/* Accessible, high-contrast focus rings */
 *:focus-visible {
-  outline: 2px solid var(--accent-cyan);
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
-/* Scrollbar styling */
+/* Sleek technical scrollbar styling */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-primary);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-color);
-  border-radius: 4px;
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
@@ -103,52 +115,79 @@ body {
   animation: shimmer 1.5s infinite;
 }
 
+/* Technical Panels */
 .glass-panel {
-  background: rgba(13, 18, 32, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.35);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.glow-cyan {
-  box-shadow: 0 0 24px -4px rgba(87, 216, 255, 0.3);
-}
-.glow-purple {
-  box-shadow: 0 0 24px -4px rgba(158, 140, 255, 0.3);
-}
-.glow-red {
-  box-shadow: 0 0 24px -4px rgba(255, 112, 132, 0.3);
-}
-.glow-green {
-  box-shadow: 0 0 24px -4px rgba(94, 230, 168, 0.3);
+  background: #111720;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.4);
 }
 
 .eyebrow {
-  color: var(--accent-cyan);
+  color: var(--accent-primary);
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
 }
 
 .text-gradient {
-  background: linear-gradient(100deg, #f4f7ff 10%, #a9a0ff 48%, #57d8ff 90%);
+  background: linear-gradient(100deg, #F2F5F8 10%, #A7B3C2 60%, #72E3C4 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
-.ambient-grid {
-  background-image: linear-gradient(rgba(111, 140, 200, 0.035) 1px, transparent 1px);
-  background-size: 100% 42px;
+/* Tactical HUD Panels & Surfaces */
+.hud-card {
+  background: #0E141C;
+  border: 1px solid #202B39;
+  position: relative;
+}
+.hud-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 5%, rgba(255, 255, 255, 0.08) 50%, transparent 95%);
+  pointer-events: none;
 }
 
+.tactical-grid {
+  background-image: radial-gradient(rgba(114, 227, 196, 0.06) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.kbd-key {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  padding: 1.5px 5px;
+  border-radius: 3px;
+  background: #151D28;
+  border: 1px solid #283749;
+  color: #A7B3C2;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+@keyframes telemetry-pulse {
+  0% { transform: scale(0.95); opacity: 0.75; }
+  50% { transform: scale(1.15); opacity: 1; filter: drop-shadow(0 0 6px rgba(114, 227, 196, 0.6)); }
+  100% { transform: scale(0.95); opacity: 0.75; }
+}
+.telemetry-beacon {
+  animation: telemetry-pulse 2.2s infinite ease-in-out;
+}
+
+/* Respect user's motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
