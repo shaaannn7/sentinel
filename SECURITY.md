@@ -7,11 +7,14 @@ commits and unofficial forks may not receive security updates.
 
 ## Reporting a vulnerability
 
-Do not disclose suspected vulnerabilities in a public issue. Report them
-privately through GitHub's **Report a vulnerability** flow for this repository
-when available. If private vulnerability reporting is unavailable, open a
-minimal issue requesting a private contact channel without including exploit
-details or sensitive artifacts.
+Do not disclose suspected vulnerabilities in a public issue. Submit reports
+privately via GitHub Security Advisories:
+<https://github.com/shaaannn7/sentinel/security/advisories/new>
+
+If private vulnerability reporting is temporarily unavailable on the fork or
+mirror you are using, open a minimal issue requesting a private contact channel
+without including exploit payloads or sensitive artifacts. *(Maintainers may also
+add a dedicated security PGP/email alias here prior to public release.)*
 
 Please include:
 

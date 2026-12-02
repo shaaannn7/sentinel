@@ -1,0 +1,12 @@
+# Default repository ownership
+* @shaaannn7
+
+# Security, auth, parser boundaries, and ML integrity require explicit owner review
+/apps/api/app/core/ @shaaannn7
+/apps/api/app/services/email_parser/ @shaaannn7
+/apps/api/app/services/threat_intel.py @shaaannn7
+/apps/api/app/brain/ml/ @shaaannn7
+/.github/ @shaaannn7
+/infrastructure/ @shaaannn7
+/docker-compose.yml @shaaannn7
+/SECURITY.md @shaaannn7
