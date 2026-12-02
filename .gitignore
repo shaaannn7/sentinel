@@ -4,7 +4,10 @@ __pycache__/
 *.pyo
 *.pyd
 venv/
+.venv/
 .env
+.ruff_cache/
+.mypy_cache/
 
 # Node
 node_modules/
@@ -27,6 +30,7 @@ Thumbs.db
 
 # Testing
 .coverage
+.coverage.*
 htmlcov/
 .pytest_cache/
 
@@ -40,6 +44,9 @@ build/
 
 # Local development data
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 apps/api/app/brain/training/corpus_cache/
