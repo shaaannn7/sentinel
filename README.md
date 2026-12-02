@@ -1,367 +1,218 @@
-<div align="center">
-
 # SENTINEL
 
-### Evidence-first email threat detection for modern SOC investigations
+**Evidence-first email threat detection across CLI, FastAPI, and Web Console.**
 
-<p>
-  <a href="https://github.com/shaaannn7/sentinel"><img src="https://img.shields.io/github/stars/shaaannn7/sentinel?style=flat-square&logo=github&label=Stars" alt="GitHub stars"></a>
-  <a href="https://github.com/shaaannn7/sentinel/issues"><img src="https://img.shields.io/github/issues/shaaannn7/sentinel?style=flat-square&logo=github" alt="Open issues"></a>
-  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/FastAPI-0.135-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/Docker-ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker ready">
-</p>
+SENTINEL inspects raw RFC 822 / `.eml` messages and produces an explainable investigation backed by deterministic analyzer evidence, SPF/DKIM/DMARC authentication checks, delivery hop timelines, sanitized HTML previews, and an optional advisory ML layer.
 
-<p>
-  <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&size=16&duration=2600&pause=900&color=22D3EE&center=true&vCenter=true&width=760&lines=Upload+an+%2Eeml+%E2%86%92+Extract+evidence+%E2%86%92+Score+threats;Trace+delivery+%E2%86%92+Enrich+indicators+%E2%86%92+Explain+the+verdict;A+defensive+analyst+workbench+for+email+investigations" alt="SENTINEL workflow animation">
-</p>
-
-<p><strong>Turn suspicious email into a structured, explainable investigation.</strong></p>
-
-<p>
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#api-at-a-glance">API</a> ·
-  <a href="#security-model">Security</a> ·
-  <a href="#contributing">Contributing</a>
-</p>
-
-</div>
+> **Defensive-use notice:** Analyze only email artifacts you are authorized to investigate. SENTINEL is an analyst triage aid, not an autonomous containment or response appliance.
 
 ---
 
-## What is SENTINEL?
+## The Problem SENTINEL Solves
 
-SENTINEL is an open-source SOC investigation platform for analyzing suspicious
-email messages. It accepts raw RFC 822/`.eml` files and turns them into a
-defensible investigation containing parsed evidence, authentication results,
-threat findings, delivery timelines, indicator enrichment, relationship graphs,
-and an explainable threat score.
+Security analysts routinely inherit black-box "risk scores" from mail gateways without knowing which header failed, which URL triggered suspicion, or whether a score came from a real indicator versus opaque model drift.
 
-The platform is deliberately **deterministic first**: parsing and security
-scoring remain the source of truth, while AI and machine learning provide
-optional enrichment and explanations. That makes the result useful for analyst
-triage without treating an opaque model prediction as a security decision.
+SENTINEL keeps **deterministic evidence and rule scoring as the authoritative verdict**:
+- Every persisted finding cites a concrete extracted evidence record (`evidence_refs`).
+- Persisted `verdict` (`benign`, `suspicious`, `phishing`, `malicious`) and `risk_score` (`0–100`) come strictly from bounded deterministic analyzers and category caps (`score_breakdown`).
+- Optional ML (`skops` ensemble) and schema-validated LLM analysis act as **advisory enrichment**, never silently overriding or hiding deterministic evidence.
 
-> **Defensive-use notice:** Use SENTINEL only with email artifacts you are
-> authorized to investigate. It is an analyst aid, not an autonomous incident
-> response system.
+---
 
-## Why it is useful
+## 60-Second Terminal Demo (Observed Output)
 
-| Capability | What it provides |
-| --- | --- |
-| **Email forensics** | Headers, MIME parts, body text, attachments, URLs, domains, IPs, and authentication results |
-| **Evidence-first scoring** | Modular analyzers, bounded scoring, conservative verdicts, and a visible score breakdown |
-| **Authentication analysis** | SPF, DKIM, DMARC results and alignment signals |
-| **Threat intelligence** | Pluggable IP, domain, URL, and hash enrichment; mock providers work out of the box |
-| **AI-assisted reasoning** | Structured header, URL, content, and correlation analysis with schema-validated evidence references |
-| **Investigation graph** | Interactive relationships between senders, infrastructure, URLs, and extracted indicators |
-| **Forensic timeline** | Reconstructed delivery hops plus analysis events |
-| **Terminal command center** | Rich dashboards, themes, live progress, JSON output, inbox workflows, and folder watching |
-| **Demo mode** | Explore the platform locally without external API keys |
-
-## Quick start
-
-### Option 1: Terminal command center (recommended)
-
-**Prerequisites:** Python 3.11+ and the dependencies in
-`apps/api/requirements.txt`.
+Run directly against the included phishing fixture using local SQLite storage:
 
 ```bash
-git clone https://github.com/shaaannn7/sentinel.git
-cd sentinel
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r apps/api/requirements.txt
-./sentinel status --animate
+./sentinel --no-banner analyze apps/api/app/tests/fixtures/phishing-like.eml
 ```
 
-Run an investigation:
+```text
++----------------------- 🛡️  INVESTIGATION INV-6948788E -----------------------+
+|                                                                              |
+|        Subject:  Urgent verification                                         |
+|         Sender:  notice@paypa1-example.test                                  |
+|        Verdict:   🚨 MALICIOUS                                               |
+|     Risk Score:  [HIGH RISK] █████████████░░░░░░░░░░░ 55/100                 |
+|     Confidence:  66.7% (MEDIUM)                                              |
+|         Status:  COMPLETED                                                   |
+|        Summary:  Malicious assessment (55/100, medium confidence). 6         |
+|                  evidence-backed finding(s); evidence completeness 67%.      |
+|                  Advisory Brain v2: malicious (70/100, high confidence).     |
++------------------------------------------------------------------------------+
++------------------- 📊 Score Breakdown --------------------+
+| Category       |   Points | Weight                    |
+| AUTHENTICATION |   25 pts | ■■■■■■■■■■■■■■■■■■■■■■■■■ |
+| DOMAIN         | 15.0 pts | ■■■■■■■■■■■■■■■           |
+| CONTENT        | 15.0 pts | ■■■■■■■■■■■■■■■           |
++-----------------------------------------------------------+
+```
+
+Drill into the advisory Brain ML features and rule signals on the persisted investigation:
 
 ```bash
-./sentinel analyze path/to/message.eml --ai
-./sentinel view INV-XXXXXXXX
+./sentinel --no-banner explain --inv INV-6948788E --top 5
 ```
 
-For the guided command shell:
+---
+
+## Quick Start (3 Commands)
+
+**Prerequisites:** Python `3.12+` (`numpy==2.5.5` and `scipy==1.18.1` require Python `>=3.12`).
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate && pip install -r apps/api/requirements.txt
+./sentinel analyze apps/api/app/tests/fixtures/phishing-like.eml
+./sentinel list -n 10
+```
+
+Launch the interactive TUI or watch a dropbox directory for `.eml` files:
 
 ```bash
 ./sentinel interactive
+./sentinel watch ./inbox-drop
 ```
 
-### Option 2: Docker Compose backend
+---
 
-Use Docker when you want PostgreSQL, Redis, and the FastAPI service instead of
-the default local SQLite store. The released user experience remains the
-terminal CLI.
+## Who This Is For
+
+**Good fit today:**
+- **SOC analysts & incident responders** triaging user-reported `.eml` artifacts locally or behind a single-organization API gateway.
+- **Security engineers** needing reproducible, evidence-backed phishing forensics via CLI (`./sentinel`) or REST API (`/api/v1/investigations`).
+- **Detection engineers** benchmarking deterministic header/URL/attachment rules alongside integrity-verified `.skops` ML models.
+
+**Not ready out of the box yet (tracked on the [Roadmap](docs/implementation-progress.md)):**
+- Multi-tenant enterprise isolation, OIDC/SSO login, and compliance audit logs (**Phase 3**).
+- Async Redis worker queue for high-volume bursts (**Phase 4**).
+- Managed Microsoft 365 / Gmail / IMAP inbox connectors (**Phase 5**).
+- Production-grade Web Console overhaul (**Phase 8** — `apps/web` compiles and passes unit tests today, but still retains demo fallbacks and pre-upgrade Next.js 14 dependencies).
+
+---
+
+## Surfaces at a Glance
+
+SENTINEL is built around **three surfaces** over one deterministic engine:
+
+| Surface | Path | Current Status | Purpose |
+| --- | --- | --- | --- |
+| **Terminal CLI** | [sentinel](sentinel), [cli.py](apps/api/cli.py) | **Shipped** | Rich investigations dashboard, local SQLite analysis, folder watcher, `explain`, JSON/HTML export |
+| **FastAPI Backend** | [apps/api](apps/api) | **Shipped (Hardened)** | Role-authenticated REST API, bounded MIME parser, Postgres/SQLite store, advisory `.skops` ML & evidence-only AI |
+| **Web Console** | [apps/web](apps/web) | **Prototype (Phase 8 target)** | Next.js investigation upload/detail/list UI with sandboxed email viewer and API key entry |
+
+---
+
+## Docker Compose & Kubernetes
+
+Both Docker Compose and the Helm chart **fail closed** when database, Redis, or role API credentials are missing or use weak placeholders.
 
 ```bash
 cp .env.example .env
+# Populate POSTGRES_PASSWORD, REDIS_PASSWORD, ADMIN_API_KEY, ANALYST_API_KEY,
+# and VIEWER_API_KEY in .env (for example: openssl rand -hex 24)
 docker compose up --build
 ```
 
-The API and OpenAPI docs are available at
-[http://localhost:8000](http://localhost:8000) and
-[http://localhost:8000/docs](http://localhost:8000/docs). Stop the stack with:
+- FastAPI & OpenAPI docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- Web UI (when running `apps/web` or Compose): [http://127.0.0.1:3000](http://127.0.0.1:3000)
 
-```bash
-docker compose down
-# Add -v when you intentionally want to remove PostgreSQL and upload volumes.
-```
+For Kubernetes deployments, supply an external `Secret` via `--set secrets.existingSecret=...` or explicit values to [infrastructure/k8s/helm-chart](infrastructure/k8s/helm-chart). Both API and web containers run as non-root users with `readOnlyRootFilesystem: true` and bounded `/tmp` mounts.
 
-Running the launcher without a command opens the interactive terminal shell:
+---
 
-```bash
-./sentinel
-```
-
-The same commands are available through the explicit `cli` alias:
-
-```bash
-./sentinel cli status
-./sentinel cli analyze path/to/message.eml
-```
-
-SENTINEL is released as a terminal-first tool. The Rich command center provides
-themes, animated progress, threat posture dashboards, forensic reports, JSON
-output, inbox workflows, folder watching, and model status without requiring a
-browser.
-
-## How it works
-
-```mermaid
-flowchart LR
-    A[Authorized .eml upload] --> B[Bounded validation]
-    B --> C[RFC 822 / MIME parsing]
-    C --> D[Structured evidence]
-    D --> E[Deterministic analyzers]
-    E --> F[Threat score + verdict]
-    D --> G[Optional AI enrichment]
-    D --> H[Optional threat intelligence]
-    F --> I[Timeline, graph, report]
-    G --> I
-    H --> I
-    I --> J[Terminal command center]
-```
-
-The core request path is:
-
-1. Validate the file type and size, then safely store the artifact.
-2. Parse the message into structured headers, body parts, attachments, and indicators.
-3. Run deterministic analyzers for headers, authentication, content, URLs, domains,
-   IPs, attachments, and delivery timeline.
-4. Persist the investigation and evidence in the configured database.
-5. Optionally enrich the result with threat intelligence and schema-validated AI
-   reasoning.
-6. Present an explainable result through the terminal command center and API.
-
-AI is an explicit enrichment step. If no provider key is configured, SENTINEL
-returns deterministic results and records AI enrichment as unavailable instead
-of inventing a verdict.
-
-## Architecture
-
-SENTINEL is released as a terminal-first security tool with a FastAPI service
-behind the scenes. PostgreSQL is the durable source of truth; Redis is available
-for service health and future queue/worker workflows.
+## Architecture & Repository Layout
 
 ```text
 sentinel/
 ├── apps/
-│   ├── api/                    # FastAPI service and investigation engine
-│   │   ├── app/api/routes/     # Health, investigations, and brain endpoints
-│   │   ├── app/services/       # Parser, analyzers, scoring, timeline, storage
-│   │   ├── app/brain/          # ML, memory, explainability, orchestration
-│   │   ├── app/models/         # SQLAlchemy persistence models
-│   │   └── app/tests/          # Backend tests and email fixtures
-│   ├── desktop/                # Optional Electron launcher configuration
-│   └── web/                    # Optional internal web assets
-├── packages/                   # Shared types and UI building blocks
-├── infrastructure/k8s/         # Helm chart for Kubernetes deployment
-├── docs/                       # API, architecture, deployment, and security docs
-├── docker-compose.yml          # Local API, PostgreSQL, and Redis stack
-└── sentinel                    # Terminal launcher
+│   ├── api/                      # FastAPI service, CLI engine, analyzers, Brain ML
+│   │   ├── app/api/routes/       # investigations, brain, auth keys, health/ready
+│   │   ├── app/core/             # config validation, SHA-256 RBAC auth, limiter, logging
+│   │   ├── app/services/         # bounded email_parser, deterministic analyzers, scoring, AI
+│   │   ├── app/brain/            # skops ML ensemble, manifest pin, isolated threat memory
+│   │   └── app/tests/            # unit, security, ML integrity, hostile-input & fuzz tests
+│   └── web/                      # Next.js analyst console (Phase 8 production overhaul target)
+├── infrastructure/k8s/helm-chart/# Hardened Kubernetes Helm chart
+├── docs/                         # Architecture, API contract, ML validation, security, ADRs
+├── docker-compose.yml            # Local Postgres + authenticated Redis + read-only API/Web
+└── sentinel                      # CLI launcher
 ```
 
-For deeper design details, see:
-
-- [System architecture](docs/architecture/system.md)
-- [Data flow](docs/architecture/data-flow.md)
-- [API guide](docs/api/api.md)
-- [Security threat model](docs/security/threat-model.md)
-- [Kubernetes Helm chart](infrastructure/k8s/helm-chart/)
-
-## Configuration
-
-Copy `.env.example` to `.env` for local configuration. Demo mode requires no
-external credentials.
-
-| Variable | Purpose | Local default |
-| --- | --- | --- |
-| `DATABASE_URL` | SQLAlchemy database connection | SQLite in direct local runs; PostgreSQL in Docker |
-| `POSTGRES_PASSWORD` | Docker/Kubernetes database password | set a strong secret |
-| `REDIS_PASSWORD` | Redis password used by Docker Compose | set a strong secret |
-| `REDIS_URL` | Redis connection | authenticated URL in Docker |
-| `LLM_PROVIDER` | `openai`, `anthropic`, or `mock` | `mock` |
-| `LLM_API_KEY` | Provider credential | empty |
-| `LLM_MODEL` | Model name passed to the provider | `gpt-4o-mini` |
-| `THREAT_INTEL_PROVIDER` | Threat intelligence adapter | `mock` |
-| `THREAT_INTEL_API_KEY` | Threat intelligence credential | empty |
-| `GEOLOCATION_PROVIDER` | Geolocation adapter | `mock` |
-| `MAX_UPLOAD_SIZE` | Maximum upload size in bytes | `10485760` |
-| `DEMO_MODE` | Enable synthetic/demo behavior | `true` |
-| `STORE_RAW_EMAIL` | Retain the uploaded artifact | `true` |
-| `UPLOAD_DIR` | Local artifact directory | `/tmp/sentinel/uploads` |
-| `CORS_ORIGINS` | Comma-separated allowed browser origins | `http://localhost:3000` |
-| `AUTH_ENFORCE` | Require an API key on protected routes | `false` for demo, `true` for production |
-| `ADMIN_API_KEY` / `ANALYST_API_KEY` / `VIEWER_API_KEY` | Role-based API credentials | empty in demo mode |
-
-Never commit `.env` or provider credentials. Use a secret manager for shared
-or production deployments.
-
-## Development
-
-### Backend
-
-```bash
-cd apps/api
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-pytest
-```
-
-Run the API directly from the repository root:
-
-```bash
-PYTHONPATH=apps/api python -m uvicorn app.main:app --reload --port 8000
-```
-
-### Optional web-package checks
-
-In a second terminal:
-
-```bash
-cd apps/web
-npm install
-npm run dev
-```
-
-```bash
-npm run type-check
-npm run lint
-npm test
-npm run build
-```
-
-The web package is retained for contributors and internal deployments; it is
-not part of the released terminal workflow.
-
-The terminal tool can run directly against SQLite for local use. Use
-`./sentinel serve` only when another local service needs the FastAPI boundary.
-
-## API at a glance
-
-The complete, interactive contract is available at `/docs` while the API is
-running. The most useful routes are:
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Service health check |
-| `POST` | `/api/v1/investigations` | Upload and analyze an `.eml` artifact |
-| `GET` | `/api/v1/investigations` | List investigations |
-| `GET` | `/api/v1/investigations/{id}` | Retrieve investigation details |
-| `POST` | `/api/v1/investigations/{id}/analyze` | Rerun deterministic analysis |
-| `GET` | `/api/v1/investigations/{id}/report` | Retrieve the explainable report |
-| `GET` | `/api/v1/brain/status` | View model and memory status |
-| `GET` | `/api/v1/brain/explain/{id}` | Explain the investigation verdict |
-| `POST` | `/api/v1/brain/retrain` | Trigger model retraining |
-
-Example upload with `curl`:
-
-```bash
-curl -X POST http://localhost:8000/api/v1/investigations \
-  -H "accept: application/json" \
-  -F "file=@path/to/message.eml;type=message/rfc822"
-```
-
-## Retraining the detection model
-
-The ML brain is an enrichment layer; deterministic evidence and scoring remain
-the safety authority. Retraining metadata records the dataset source, feature
-schema, seed, metrics, and model hash.
-
-```bash
-cd apps/api
-python -m app.brain.train --samples 3000 --evaluate --verbose
-```
-
-To mix generated threat samples with a cached public ham/spam corpus:
-
-```bash
-python -m app.brain.train \
-  --download --real --real-limit 5000 \
-  --samples 5000 --evaluate --verbose
-```
-
-Downloaded corpus files are local training inputs and are intentionally ignored
-by Git. Review validation metrics before using a retrained model in production.
-
-## Security model
-
-SENTINEL is designed for untrusted email evidence:
-
-- Uploads are bounded by size, extension, and MIME validation.
-- HTML email is sanitized before it is rendered.
-- Attachments are analyzed as data and are never executed.
-- Private and reserved IPs are not sent to external intelligence providers.
-- Extracted URLs are not automatically fetched.
-- AI receives an allowlisted structured evidence projection, not raw MIME bytes
-  or shell/browser/network tools.
-- Provider responses are parsed, schema-validated, and checked against evidence
-  references before persistence.
-- Deterministic analysis remains authoritative when optional providers fail.
-
-Read the [threat model](docs/security/threat-model.md) before deploying with
-real mail or external providers.
-
-## Contributing
-
-Contributions are welcome. A typical workflow is:
-
-```bash
-git checkout -b feat/your-change
-# make and test your change
-git add .
-git commit -m "Describe the change"
-git push origin feat/your-change
-```
-
-Before opening a pull request:
-
-1. Keep changes focused and document behavior that affects operators or users.
-2. Add or update tests for changed backend and terminal behavior.
-3. Run the relevant checks listed above.
-4. Do not include credentials, `.env` files, databases, build output, or downloaded
-   training corpora.
-5. Explain security and compatibility implications in the pull request.
-
-## Project status
-
-The main investigation flow is implemented, including parsing, deterministic
-analysis, persistence, timeline generation, threat scoring, optional AI
-enrichment, terminal dashboards, CLI access, and Docker/Kubernetes deployment
-artifacts. See [implementation progress](docs/implementation-progress.md) for
-the current feature checklist.
-
-## License
-
-SENTINEL is distributed under the [MIT License](LICENSE). See
-[SECURITY.md](SECURITY.md) for the vulnerability disclosure process.
+See [System Architecture](docs/architecture/overview.md), [Analysis Pipeline](docs/architecture/system.md), [Data Flow](docs/architecture/data-flow.md), and [API Contract](docs/api/api.md).
 
 ---
 
-<div align="center">
-  Built for authorized defensive email investigations.
-</div>
+## Configuration & Security Model
+
+Key defaults follow **fail-closed production posture** ([config.py](apps/api/app/core/config.py)):
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `AUTH_ENFORCE` | Require role API keys (`viewer`, `analyst`, `admin`) | `true` |
+| `DEMO_MODE` | Opt-in local dev bypass (restricted strictly to `127.0.0.1`/`localhost`/`::1`) | `false` |
+| `APP_HOST` | API bind address | `127.0.0.1` |
+| `ADMIN_API_KEY` / `ANALYST_API_KEY` / `VIEWER_API_KEY` | Role credentials (or pre-hashed `*_API_KEY_HASH`) | empty (required when `DEMO_MODE=false`) |
+| `DATABASE_URL` | PostgreSQL URL in production; SQLite for local dev | `sqlite:///./sentinel.db` |
+| `REDIS_URL` | Optional authenticated Redis URL (`redis://:pass@host:6379/0`) for shared rate limits & `/ready` | empty |
+| `STORE_RAW_EMAIL` | Persist raw `.eml` bytes to `UPLOAD_DIR` (`false` keeps SHA-256 only) | `true` |
+| `MAX_UPLOAD_SIZE` | Pre-parse byte cap | `10485760` (10 MiB) |
+| `MAX_MIME_DEPTH` / `MAX_EMAIL_PARTS` | Iterative MIME depth & total part bounds | `10` / `500` |
+| `MAX_DECOMPRESSION_BYTES` / `MAX_DECOMPRESSION_RATIO` | In-memory ZIP/GZIP archive bomb inspection caps | `26214400` / `100.0` |
+| `MAX_PARSE_SECONDS` | Per-message parse budget | `5.0` |
+| `ML_MODEL_SHA256` / `ML_MODEL_SIGNING_KEY` | Optional runtime SHA-256 override & HMAC metadata signature verification | uses `manifest.py` pin |
+| `THREAT_MEMORY_PATH` | Isolated runtime path for `MemoryStore` JSON | `${UPLOAD_DIR}/threat_memory.json` |
+
+### Core Security Controls
+
+- **API Key Lifecycle:** Keys passed via `X-API-Key` or `Authorization: Bearer` are validated against salted SHA-256 records (`api_keys` table via `/api/v1/auth/keys`) or `*_API_KEY_HASH` env variables.
+- **Hostile-Input & SSRF Hardening:** Iterative MIME depth/part guards + `RecursionError` protection, header bounds & CR/LF/NUL neutralization, safe ZIP/GZIP decompression ratio inspection without extraction or execution, allowlist HTML sanitization, and strict IP/domain/URL filtering (`is_safe_ip`, `is_safe_url`) blocking loopback, metadata (`169.254.169.254`), credentials (`user:pass@`), and POSIX `inet_aton` variants (`127.1`, `0177.0.0.1`, `0x7f.0.0.1`).
+- **ML Artifact Integrity:** `BrainClassifier` rejects `pickle`/`joblib` files, verifies `model.skops` against `BUNDLED_MODEL_SHA256` (and optional HMAC-SHA256 signature), enforces an explicit `_ALLOWED_SKOPS_TYPES` load allowlist, and logs `model_version` and `model_sha256`.
+
+Review [docs/security/threat-model.md](docs/security/threat-model.md) and [SECURITY.md](SECURITY.md) before production deployment.
+
+---
+
+## Development & Verification
+
+```bash
+cd apps/api
+python3 -m venv .venv && source .venv/bin/activate
+pip install --no-deps --require-hashes -r requirements.lock
+pip install -r requirements-dev.txt
+
+pytest -v --cov=app --cov-report=term-missing
+ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+pip-audit -r requirements.txt --strict
+```
+
+Web frontend checks (Node 20+):
+
+```bash
+cd apps/web
+npm ci --legacy-peer-deps
+npm run lint && npm run type-check && npm test
+```
+
+Running local API against SQLite in explicit opt-in demo mode (localhost only):
+
+```bash
+PYTHONPATH=apps/api APP_HOST=127.0.0.1 DEMO_MODE=true AUTH_ENFORCE=false \
+  python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Uploading an `.eml` via API (with role key):
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/investigations \
+  -H "X-API-Key: $ANALYST_API_KEY" \
+  -F "file=@apps/api/app/tests/fixtures/phishing-like.eml;type=message/rfc822"
+```
+
+---
+
+## Governance, Naming & License
+
+- **Roadmap & Status:** [docs/implementation-progress.md](docs/implementation-progress.md) and [docs/uplift/LEDGER.md](docs/uplift/LEDGER.md)
+- **Pending Owner Decisions:** [Naming & Trademark Memo](docs/decisions/naming-trademark-memo.md) and [Licensing Decision Memo](docs/decisions/license-memo.md)
+- **License:** [MIT License](LICENSE) · **Vulnerability Disclosure:** [SECURITY.md](SECURITY.md)
