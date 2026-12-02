@@ -167,16 +167,24 @@ def trigger_retrain(
     user: AuthUser = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Trigger background model retraining on real + synthetic data."""
+    from app.core.logging import reset_request_id, set_request_id
+
+    req_id = getattr(request.state, "request_id", None)
+
     def _do_retrain():
+        token = set_request_id(req_id)
         try:
-            logger.info("Background brain retraining initiated...")
+            logger.info("Background brain retraining initiated (request_id=%s)...", req_id)
             Brain.retrain()
-            logger.info("Background brain retraining complete.")
+            logger.info("Background brain retraining complete (request_id=%s).", req_id)
         except Exception as e:
-            logger.error("Background retrain failed: %s", e)
+            logger.error("Background retrain failed (request_id=%s): %s", req_id, e)
+        finally:
+            reset_request_id(token)
 
     background_tasks.add_task(_do_retrain)
     return {
         "status": "queued",
         "message": "Brain retraining started in background.",
+        "request_id": req_id,
     }

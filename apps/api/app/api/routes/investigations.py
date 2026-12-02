@@ -326,7 +326,7 @@ async def list_investigations(
     if status:
         query = query.filter(Investigation.status == status.lower())
     total = query.count()
-    items = query.order_by(Investigation.created_at.desc()).offset(skip).limit(limit).all()
+    items = query.order_by(Investigation.created_at.desc(), Investigation.id.asc()).offset(skip).limit(limit).all()
     return {"total": total, "items": items}
 
 
