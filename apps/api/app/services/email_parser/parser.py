@@ -3,9 +3,11 @@
 import email
 import ipaddress
 import re
+import time
 from email import policy
 from email.message import Message
 
+from app.core.config import settings
 from app.services.email_parser.models import (
     ParsedEmail,
     EmailHeader,
@@ -19,64 +21,139 @@ from app.services.email_parser.headers import (
     get_header,
 )
 from app.services.email_parser.body import extract_bodies, sanitize_html, strip_html
-from app.services.email_parser.urls import extract_urls
+from app.services.email_parser.urls import extract_urls, is_private_ip
 from app.services.email_parser.attachments import extract_attachments
 
 _IP_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:.]+(?![\w:])")
 _DOMAIN_RE = re.compile(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
-def _is_private_ip(value: str) -> bool:
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return address.is_private or address.is_loopback or address.is_reserved or address.is_link_local
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise ValueError("Email parsing exceeded configured parse time limit (timeout)")
 
 
-def _validate_mime_depth(msg: Message, max_depth: int) -> None:
-    """Reject pathological multipart nesting before walking the message."""
-    def depth(node: Message, current: int = 0) -> int:
-        if not node.is_multipart():
-            return current
-        return max((depth(child, current + 1) for child in node.get_payload()), default=current)
-
-    if depth(msg) > max_depth:
-        raise ValueError(f"MIME nesting exceeds the configured limit of {max_depth}")
+def _sanitize_header_text(value: object, max_len: int) -> str:
+    text = str(value)
+    cleaned = _CONTROL_CHARS_RE.sub(" ", text).strip()
+    return cleaned[:max_len]
 
 
-def parse_email(raw_bytes: bytes, max_mime_depth: int = 10) -> ParsedEmail:
+def _extract_safe_headers(msg: Message, max_count: int, max_len: int) -> list[EmailHeader]:
+    """Read message headers cleanly without collapsing duplicates or crashing on malformed encodings."""
+    headers: list[EmailHeader] = []
+    raw_pairs = list(getattr(msg, "_headers", []))
+    if not raw_pairs:
+        try:
+            raw_pairs = list(msg.items())
+        except Exception:
+            raw_pairs = []
+
+    for name, raw_val in raw_pairs[:max_count]:
+        try:
+            decoded_val = msg.policy.header_fetch_parse(name, raw_val) if isinstance(raw_val, str) else raw_val
+            text_val = _sanitize_header_text(decoded_val, max_len)
+        except Exception:
+            text_val = _sanitize_header_text(raw_val, max_len)
+        headers.append(
+            EmailHeader(
+                name=_sanitize_header_text(name, 200),
+                value=text_val,
+            )
+        )
+    return headers
+
+
+def _validate_mime_tree(msg: Message, max_depth: int, max_parts: int, deadline: float) -> None:
+    """Iteratively validate multipart depth and total MIME part count without recursion."""
+    stack: list[tuple[Message, int]] = [(msg, 0)]
+    parts_seen = 0
+    while stack:
+        _check_deadline(deadline)
+        node, depth = stack.pop()
+        parts_seen += 1
+        if depth > max_depth:
+            raise ValueError(f"MIME nesting exceeds the configured limit of {max_depth}")
+        if parts_seen > max_parts:
+            raise ValueError(f"Email MIME parts exceed the configured limit of {max_parts}")
+        if node.is_multipart():
+            try:
+                payload = node.get_payload()
+            except Exception:
+                payload = None
+            if isinstance(payload, list):
+                for child in reversed(payload):
+                    if isinstance(child, Message):
+                        stack.append((child, depth + 1))
+
+
+def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEmail:
     """Perform deterministic parsing of an .eml payload.
 
     Delegates to sub-modules for headers, body, URLs, and attachments.
-    Ensures safe handling of untrusted input.
+    Ensures bounded, fail-safe handling of untrusted input.
     """
-    msg: Message = email.message_from_bytes(raw_bytes, policy=policy.default)
-    _validate_mime_depth(msg, max_mime_depth)
+    max_upload = int(settings.MAX_UPLOAD_SIZE)
+    if len(raw_bytes) > max_upload:
+        raise ValueError(f"Email size ({len(raw_bytes)} bytes) exceeds limit of {max_upload} bytes")
 
-    # 1. Extract headers (capped to prevent memory exhaustion)
-    headers = [
-        EmailHeader(name=name, value=str(value)[:1000])
-        for name, value in list(msg.items())[:100]
-    ]
+    timeout = float(settings.MAX_PARSE_SECONDS)
+    if timeout <= 0:
+        raise ValueError("Email parsing exceeded configured parse time limit (timeout)")
+    deadline = time.monotonic() + timeout
 
-    # 2. Extract bodies
-    plain_body, html_body = extract_bodies(msg)
-    html_body = sanitize_html(html_body) if html_body else None
+    effective_depth = settings.MAX_MIME_DEPTH if max_mime_depth is None else max_mime_depth
+    try:
+        msg: Message = email.message_from_bytes(raw_bytes, policy=policy.default)
+    except RecursionError as exc:
+        raise ValueError(f"MIME nesting exceeds the configured limit of {effective_depth}") from exc
+    _validate_mime_tree(
+        msg,
+        max_depth=effective_depth,
+        max_parts=int(settings.MAX_EMAIL_PARTS),
+        deadline=deadline,
+    )
+
+    # 1. Extract headers (strictly capped and control-character sanitized)
+    headers = _extract_safe_headers(
+        msg,
+        max_count=int(settings.MAX_HEADER_COUNT),
+        max_len=int(settings.MAX_HEADER_LENGTH),
+    )
+
+    # 2. Extract bodies safely within time and part limits
+    _check_deadline(deadline)
+    plain_body, html_body = extract_bodies(
+        msg,
+        max_parts=int(settings.MAX_EMAIL_PARTS),
+        deadline=deadline,
+    )
+    if html_body:
+        try:
+            html_body = sanitize_html(html_body)
+        except Exception:
+            html_body = strip_html(html_body)
 
     # 3. Extract indicators from bodies (bounded)
+    _check_deadline(deadline)
+    max_urls = int(settings.MAX_URLS)
+    max_indicators = int(settings.MAX_INDICATORS)
     header_text = "\n".join(header.value for header in headers)
     combined_text = (plain_body or "") + "\n" + strip_html(html_body or "") + "\n" + header_text
-    urls = extract_urls(combined_text)[:200]
+    urls = extract_urls(combined_text)[:max_urls]
 
     indicators = []
     for url in urls:
+        if len(indicators) >= max_indicators:
+            break
         indicators.append(Indicator(type="URL", raw_value=url, normalized_value=url))
 
     seen_values = {indicator.normalized_value for indicator in indicators}
     for value in _IP_RE.findall(combined_text):
-        if len(indicators) >= 500:
+        _check_deadline(deadline)
+        if len(indicators) >= max_indicators:
             break
         try:
             ipaddress.ip_address(value)
@@ -84,32 +161,41 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int = 10) -> ParsedEmail:
             continue
         if value not in seen_values:
             indicators.append(
-                Indicator(type="IP", raw_value=value, normalized_value=value, is_private=_is_private_ip(value))
+                Indicator(type="IP", raw_value=value, normalized_value=value, is_private=is_private_ip(value))
             )
             seen_values.add(value)
     for value in _IPV6_RE.findall(combined_text):
-        if len(indicators) >= 500:
+        _check_deadline(deadline)
+        if len(indicators) >= max_indicators:
             break
         try:
             ipaddress.ip_address(value)
         except ValueError:
             continue
         if value not in seen_values:
-            indicators.append(Indicator(type="IP", raw_value=value, normalized_value=value,
-                                        is_private=_is_private_ip(value)))
+            indicators.append(
+                Indicator(type="IP", raw_value=value, normalized_value=value, is_private=is_private_ip(value))
+            )
             seen_values.add(value)
     for value in _DOMAIN_RE.findall(combined_text):
-        if len(indicators) >= 500:
+        _check_deadline(deadline)
+        if len(indicators) >= max_indicators:
             break
         normalized = value.lower().rstrip(".")
         if normalized not in seen_values and normalized != "localhost":
             indicators.append(Indicator(type="DOMAIN", raw_value=value, normalized_value=normalized))
             seen_values.add(normalized)
 
-    # 4. Extract attachments (bounded)
-    attachments = extract_attachments(msg, max_attachments=50)
+    # 4. Extract attachments (bounded, inspects archive metadata safely without execution)
+    attachments = extract_attachments(
+        msg,
+        max_attachments=int(settings.MAX_ATTACHMENTS),
+        max_decompression_bytes=int(settings.MAX_DECOMPRESSION_BYTES),
+        max_decompression_ratio=float(settings.MAX_DECOMPRESSION_RATIO),
+        deadline=deadline,
+    )
     for att in attachments:
-        if len(indicators) < 500:
+        if len(indicators) < max_indicators:
             indicators.append(Indicator(
                 type="HASH",
                 raw_value=att.filename,

@@ -1,8 +1,12 @@
 """Attachment extraction with security checks."""
 
+import hashlib
+import io
 import os
 import re
-import hashlib
+import time
+import zipfile
+import zlib
 from email.message import Message
 
 from app.services.email_parser.models import Attachment
@@ -61,7 +65,56 @@ def _extension(name: str) -> str:
     return ext.lstrip(".").lower()
 
 
-def extract_attachments(msg: Message, max_attachments: int = 50, max_payload_bytes: int = 25 * 1024 * 1024) -> list[Attachment]:
+def _inspect_archive_safety(
+    payload: bytes,
+    magic: str | None,
+    ext: str,
+    max_bytes: int,
+    max_ratio: float,
+    max_entries: int = 1000,
+) -> None:
+    """Inspect archive headers/metadata in memory without executing or writing files."""
+    if not payload:
+        return
+    compressed_len = max(len(payload), 1)
+    if magic == "ZIP" or ext == "zip":
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+                infos = zf.infolist()
+                if len(infos) > max_entries:
+                    raise ValueError(
+                        f"ZIP attachment exceeds maximum archive entry limit of {max_entries}"
+                    )
+                total_uncompressed = sum(max(0, info.file_size) for info in infos)
+                if total_uncompressed > max_bytes or (total_uncompressed / compressed_len) > max_ratio:
+                    raise ValueError(
+                        "ZIP attachment exceeds decompression safety limits (potential zip bomb)"
+                    )
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+            return
+    elif magic == "GZIP" or ext in {"gz", "gzip"}:
+        limit = int(min(max_bytes, compressed_len * max_ratio))
+        if limit < 0:
+            limit = 0
+        try:
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out = decomp.decompress(payload, limit + 1)
+            if len(out) > limit or (len(out) > max_bytes) or (decomp.unconsumed_tail and len(out) >= limit):
+                raise ValueError(
+                    "GZIP attachment exceeds decompression safety limits (potential gzip bomb)"
+                )
+        except zlib.error:
+            return
+
+
+def extract_attachments(
+    msg: Message,
+    max_attachments: int = 50,
+    max_payload_bytes: int = 25 * 1024 * 1024,
+    max_decompression_bytes: int = 25 * 1024 * 1024,
+    max_decompression_ratio: float = 100.0,
+    deadline: float | None = None,
+) -> list[Attachment]:
     """Walk the message and extract attachment metadata safely with bounds.
 
     Attachments are NEVER executed. We only compute metadata (size, hash, magic).
@@ -69,19 +122,27 @@ def extract_attachments(msg: Message, max_attachments: int = 50, max_payload_byt
     out: list[Attachment] = []
     part_count = 0
     for part in msg.walk():
+        if deadline is not None and time.monotonic() > deadline:
+            raise ValueError("Email attachment parsing exceeded time limit")
         part_count += 1
         if part_count > 1000 or len(out) >= max_attachments:
             break
         if part.is_multipart():
             continue
         disposition = (part.get("Content-Disposition") or "").lower()
-        filename = part.get_filename()
+        try:
+            filename = part.get_filename()
+        except Exception:
+            filename = None
         # Treat as attachment if disposition explicitly says so OR filename is present and not text/*
         if "attachment" in disposition or (filename and part.get_content_maintype() != "text"):
             try:
                 payload = part.get_payload(decode=True) or b""
             except Exception:
                 payload = b""
+            if not isinstance(payload, (bytes, bytearray)):
+                payload = str(payload).encode("utf-8", errors="replace")
+            payload = bytes(payload)
 
             if len(payload) > max_payload_bytes:
                 # Truncate payload for hashing to avoid memory exhaustion
@@ -93,6 +154,13 @@ def extract_attachments(msg: Message, max_attachments: int = 50, max_payload_byt
             ext = _extension(safe_name)
             sha256 = hashlib.sha256(payload).hexdigest()
             magic = _detect_magic(payload[:16]) if payload else None
+            _inspect_archive_safety(
+                payload,
+                magic,
+                ext,
+                max_bytes=max_decompression_bytes,
+                max_ratio=max_decompression_ratio,
+            )
             suspicious = ext in _SUSPICIOUS_EXT or magic in {"PE", "ELF", "DOS", "SCRIPT", "SVG", "HTML"}
 
             out.append(Attachment(

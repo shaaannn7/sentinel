@@ -35,13 +35,15 @@ def normalize_url(url: str) -> str:
 
 
 def is_private_ip(ip: str) -> bool:
-    """Quick check for private/reserved IPs that should not be looked up externally."""
+    """Return True for valid non-global IPs (private, loopback, reserved, link-local, mapped)."""
     import ipaddress
+    from app.services.threat_intel import is_safe_ip
+
     try:
-        addr = ipaddress.ip_address(ip)
-        return addr.is_private or addr.is_loopback or addr.is_reserved
+        ipaddress.ip_address(ip.strip())
     except ValueError:
         return False
+    return not is_safe_ip(ip)
 
 
 def extract_urls(text: str) -> list[str]:

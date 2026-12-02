@@ -112,19 +112,62 @@ def is_safe_domain(domain: str) -> bool:
     except ValueError:
         pass
 
-    # Check for decimal/hex/octal encoded IPv4 notations (e.g., 2130706433 or 0x7f000001)
-    if re.match(r"^0x[0-9a-f]+$", clean) or (clean.isdigit() and len(clean) >= 7):
-        try:
-            val = int(clean, 0)
-            return is_safe_ip(str(ipaddress.IPv4Address(val)))
-        except (ValueError, OverflowError):
-            return False
+    # Reject IP literals wrapped as hostnames or POSIX inet_aton variants (127.1, 0177.0.0.1, 0x7f.0.0.1, 2130706433)
+    shorthand_ip = _parse_shorthand_ipv4(clean)
+    if shorthand_ip is not None:
+        return is_safe_ip(shorthand_ip)
+
+    if any(ch in clean for ch in ("@", "\\", "[", "]")) or any(ch.isspace() or ord(ch) < 32 for ch in clean):
+        return False
 
     # Ensure domain contains at least one dot and valid characters
     if "." not in clean:
         return False
 
     return True
+
+
+def _parse_shorthand_ipv4(host: str) -> str | None:
+    """Parse decimal/octal/hex and 1-4 part inet_aton IPv4 host representations."""
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    nums: list[int] = []
+    for part in parts:
+        if not part:
+            return None
+        try:
+            if part.startswith("0x"):
+                if len(part) <= 2:
+                    return None
+                val = int(part, 16)
+            elif len(part) > 1 and part.startswith("0"):
+                val = int(part, 8)
+            else:
+                val = int(part, 10)
+        except ValueError:
+            return None
+        if val < 0:
+            return None
+        nums.append(val)
+
+    if len(nums) == 1:
+        packed = nums[0]
+        if packed > 0xFFFFFFFF:
+            return None
+    elif len(nums) == 2:
+        if nums[0] > 0xFF or nums[1] > 0xFFFFFF:
+            return None
+        packed = (nums[0] << 24) | nums[1]
+    elif len(nums) == 3:
+        if nums[0] > 0xFF or nums[1] > 0xFF or nums[2] > 0xFFFF:
+            return None
+        packed = (nums[0] << 24) | (nums[1] << 16) | nums[2]
+    else:
+        if any(n > 0xFF for n in nums):
+            return None
+        packed = (nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]
+    return str(ipaddress.IPv4Address(packed))
 
 
 def is_safe_url(url: str) -> bool:
@@ -139,12 +182,17 @@ def is_safe_url(url: str) -> bool:
         return False
 
     clean_url = url.strip()
+    if not clean_url or any(ch.isspace() or ord(ch) < 32 for ch in clean_url):
+        return False
     try:
         parsed = urlparse(clean_url)
     except Exception:
         return False
 
     if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+
+    if parsed.username is not None or parsed.password is not None:
         return False
 
     hostname = parsed.hostname

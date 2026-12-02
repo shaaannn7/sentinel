@@ -76,7 +76,12 @@ class Settings(BaseSettings):
     MAX_URLS: int = 200
     MAX_INDICATORS: int = 500
     MAX_MIME_DEPTH: int = 10
+    MAX_EMAIL_PARTS: int = 500
     MAX_HEADER_COUNT: int = 100
+    MAX_HEADER_LENGTH: int = 1000
+    MAX_PARSE_SECONDS: float = 5.0
+    MAX_DECOMPRESSION_BYTES: int = 25 * 1024 * 1024
+    MAX_DECOMPRESSION_RATIO: float = 100.0
     MAX_AI_BODY_CHARS: int = 4000
     SCORE_VERSION: str = "2026.10"
     ML_MODEL_SHA256: str = ""

@@ -1,6 +1,7 @@
 """Email body extraction helpers."""
 
 import re
+import time
 from html import escape
 from html import unescape
 from html.parser import HTMLParser
@@ -19,19 +20,30 @@ def _is_safe_payload(part: Message) -> bool:
 
 def _decode_part(part: Message) -> str:
     """Decode a text part payload safely."""
-    payload = part.get_payload(decode=True)
+    try:
+        payload = part.get_payload(decode=True)
+    except Exception:
+        raw_payload = part.get_payload()
+        return raw_payload if isinstance(raw_payload, str) else ""
     if not payload:
         return ""
-    if isinstance(payload, bytes):
-        charset = part.get_content_charset() or "utf-8"
+    if isinstance(payload, (bytes, bytearray)):
         try:
-            return payload.decode(charset, errors="replace")
-        except (LookupError, UnicodeDecodeError):
-            return payload.decode("utf-8", errors="replace")
+            charset = part.get_content_charset() or "utf-8"
+        except Exception:
+            charset = "utf-8"
+        try:
+            return bytes(payload).decode(charset, errors="replace")
+        except (LookupError, UnicodeDecodeError, TypeError, ValueError):
+            return bytes(payload).decode("utf-8", errors="replace")
     return str(payload)
 
 
-def extract_bodies(msg: Message) -> tuple[Optional[str], Optional[str]]:
+def extract_bodies(
+    msg: Message,
+    max_parts: int = 500,
+    deadline: float | None = None,
+) -> tuple[Optional[str], Optional[str]]:
     """Walk the email tree and extract text/plain and text/html bodies.
 
     Returns (plain_body, html_body). Either may be None if absent.
@@ -42,8 +54,10 @@ def extract_bodies(msg: Message) -> tuple[Optional[str], Optional[str]]:
     if msg.is_multipart():
         part_count = 0
         for part in msg.walk():
+            if deadline is not None and time.monotonic() > deadline:
+                raise ValueError("Email body parsing exceeded time limit")
             part_count += 1
-            if part_count > 500:
+            if part_count > max_parts:
                 break
             if part.is_multipart():
                 continue
@@ -75,8 +89,14 @@ def strip_html(html: str) -> str:
     """Lightweight HTML-to-text conversion for analysis (not for display)."""
     if not html:
         return ""
-    # Remove script/style blocks
-    cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html, flags=re.DOTALL | re.IGNORECASE)
+    # Remove comments and closed or unclosed script/style blocks
+    cleaned = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
+    cleaned = re.sub(
+        r"<(script|style)\b[^>]*>.*?(?:</\1[^>]*>|$)",
+        "",
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
     # Remove tags
     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
     # Decode HTML entities (minimal)
@@ -92,7 +112,11 @@ class _SafeHTMLParser(HTMLParser):
         "span", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul",
     }
     _void_tags = {"br"}
-    _blocked_tags = {"iframe", "object", "embed", "script", "style", "form", "svg"}
+    _blocked_tags = {
+        "iframe", "object", "embed", "script", "style", "form", "svg",
+        "math", "noscript", "template", "base", "meta", "link", "textarea",
+        "title", "xmp",
+    }
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -112,7 +136,7 @@ class _SafeHTMLParser(HTMLParser):
             if name.startswith("on") or name in {"style", "src", "srcdoc"}:
                 continue
             if name == "href":
-                href = (value or "").strip()
+                href = re.sub(r"[\x00-\x20\x7f]+", "", value or "").strip()
                 if not href.lower().startswith(("http://", "https://", "mailto:")):
                     continue
                 safe_attrs.append(f' href="{escape(href, quote=True)}"')
