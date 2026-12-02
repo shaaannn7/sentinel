@@ -1,77 +1,10 @@
 {
   "version": 1,
-  "created_at": "2026-09-11T17:32:57Z",
-  "total_records": 12,
-  "threat_senders": {
-    "e380137de07fe29b": {
-      "count": 20,
-      "last_seen": "2026-10-10T22:22:57Z",
-      "verdict": "MALICIOUS",
-      "addr": "sender@example.com"
-    },
-    "a999cc80fd012c13": {
-      "count": 58,
-      "last_seen": "2026-10-10T22:22:59Z",
-      "verdict": "MALICIOUS",
-      "addr": "billing@paypal.com"
-    },
-    "c186072a3772fa1e": {
-      "count": 25,
-      "last_seen": "2026-10-10T22:22:58Z",
-      "verdict": "MALICIOUS",
-      "addr": "notice@paypa1-example.test"
-    },
-    "1e32b53db8a32630": {
-      "count": 1,
-      "last_seen": "2026-09-12T06:37:54Z",
-      "verdict": "PHISHING",
-      "addr": "billing@example.com"
-    },
-    "6c4e27e57906438e": {
-      "count": 1,
-      "last_seen": "2026-09-12T06:37:55Z",
-      "verdict": "SUSPICIOUS",
-      "addr": "net@example.com"
-    },
-    "1ce2c125c595bc35": {
-      "count": 18,
-      "last_seen": "2026-10-10T22:23:00Z",
-      "verdict": "PHISHING",
-      "addr": "test@external.com"
-    }
-  },
-  "threat_domains": {
-    "example.com": {
-      "count": 22,
-      "last_seen": "2026-10-10T22:22:57Z",
-      "verdict": "MALICIOUS"
-    },
-    "paypal.com": {
-      "count": 58,
-      "last_seen": "2026-10-10T22:22:59Z",
-      "verdict": "MALICIOUS"
-    },
-    "paypa1-example.test": {
-      "count": 25,
-      "last_seen": "2026-10-10T22:22:58Z",
-      "verdict": "MALICIOUS"
-    },
-    "external.com": {
-      "count": 18,
-      "last_seen": "2026-10-10T22:23:00Z",
-      "verdict": "PHISHING"
-    }
-  },
-  "threat_url_patterns": {
-    "2c7803fa6dac8011": {
-      "count": 20,
-      "last_seen": "2026-10-10T22:22:57Z"
-    },
-    "164747ff1a5745d9": {
-      "count": 25,
-      "last_seen": "2026-10-10T22:22:58Z"
-    }
-  },
+  "created_at": "2026-12-02T00:00:00Z",
+  "total_records": 0,
+  "threat_senders": {},
+  "threat_domains": {},
+  "threat_url_patterns": {},
   "confirmed_safe": [],
   "confirmed_threat": []
 }

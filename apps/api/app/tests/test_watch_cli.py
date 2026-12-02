@@ -44,3 +44,36 @@ def test_watch_stats_and_non_eml_skip(tmp_path: Path):
     assert stats.safe == 1
     assert stats.suspicious == 1
     assert stats.threats == 2
+
+
+def test_watch_analyse_file_runs_deterministic_analyzers():
+    """Verify watch mode runs deterministic analyzers instead of empty findings."""
+    from app.watch import _analyse_file
+
+    fixture = Path(__file__).resolve().parent / "fixtures" / "phishing-like.eml"
+    verdict, score, confidence, _explanation, _elapsed = _analyse_file(fixture)
+    assert verdict in {"PHISHING", "MALICIOUS"}
+    assert score >= 40
+    assert confidence in {"LOW", "MEDIUM", "HIGH"}
+
+
+def test_cli_analyze_rejects_deep_mime_without_orphan_file(tmp_path: Path, monkeypatch):
+    """Verify CLI analyze parses before storing so rejected messages leave no orphan files."""
+    import pytest
+    import cli
+    from app.services.artifact_storage import LocalArtifactStorage
+
+    deep_eml = tmp_path / "deep.eml"
+    payload = b"From: a@example.com\r\nSubject: Deep\r\n"
+    for i in range(12):
+        payload += f"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b{i}\"\r\n\r\n--b{i}\r\n".encode()
+    payload += b"Content-Type: text/plain\r\n\r\nLeaf\r\n"
+    for i in range(11, -1, -1):
+        payload += f"--b{i}--\r\n".encode()
+    deep_eml.write_bytes(payload)
+
+    upload_dir = tmp_path / "uploads"
+    monkeypatch.setattr(cli, "storage", LocalArtifactStorage(str(upload_dir)))
+    with pytest.raises(ValueError, match="MIME nesting"):
+        cli.analyze_file(str(deep_eml))
+    assert list(upload_dir.iterdir()) == []

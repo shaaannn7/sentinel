@@ -206,19 +206,23 @@ def _handle_new_file(
 
 
 def _analyse_file(path: Path):
-    """Run the full brain pipeline on an .eml file. Returns (verdict, score, confidence, explanation, elapsed_ms)."""
+    """Run deterministic analysis and advisory brain enrichment on an .eml file."""
     import time as _time
+    from app.core.config import settings
     from app.services.email_parser.parser import parse_email
-    from app.services.scoring.engine      import calculate
-    from app.brain.orchestrator           import Brain
+    from app.services.analysis.orchestrator import run as run_deterministic_analysis
 
-    t0  = _time.perf_counter()
+    t0 = _time.perf_counter()
     raw = path.read_bytes()
-    parsed  = parse_email(raw)
-    score   = calculate([], 0, parsed)
-    result  = Brain.analyse(parsed, score, persist_memory=True)
+    parsed = parse_email(raw, max_mime_depth=settings.MAX_MIME_DEPTH)
+    output = run_deterministic_analysis(parsed)
+    score = output["score"]
+    brain = output.get("brain") or {}
+    explanation = brain.get("explanation") or (
+        f"Deterministic {score.verdict} ({score.score:.0f}/100, {len(output['findings'])} finding(s))."
+    )
     elapsed = int((_time.perf_counter() - t0) * 1000)
-    return result.verdict, result.risk_score, result.confidence, result.explanation, elapsed
+    return score.verdict, int(score.score), score.confidence, explanation, elapsed
 
 
 def _print_watch_banner(path, alert_only, t, bx):

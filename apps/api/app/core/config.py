@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE: int = 10_485_760
     DEMO_MODE: bool = False
     UPLOAD_DIR: str = "/tmp/sentinel/uploads"
+    THREAT_MEMORY_PATH: str = ""
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
     API_AUTH_KEY: str = ""
     ADMIN_API_KEY: str = ""

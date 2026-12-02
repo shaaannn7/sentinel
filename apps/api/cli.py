@@ -35,6 +35,7 @@ from rich.style import Style
 
 # Backend imports
 from app.db.base import Base
+import app.db.base  # noqa: F401
 from app.db.session import SessionLocal, engine, ensure_local_schema
 from app.core.config import settings
 from app.models.investigation import Investigation
@@ -53,10 +54,13 @@ from app.services.artifact_storage import LocalArtifactStorage
 from app.services.threat_intel import ThreatIntelProvider
 from app.services.ai_investigation import run_investigation_ai
 
-# Initialize database schema if not present
-Base.metadata.create_all(bind=engine)
-ensure_local_schema()
 storage = LocalArtifactStorage()
+
+
+def _init_cli_db() -> None:
+    """Initialize local database schema when CLI commands run."""
+    Base.metadata.create_all(bind=engine)
+    ensure_local_schema()
 
 # -----------------------------------------------------------------------------
 # THEME & CONFIGURATION SYSTEM
@@ -387,6 +391,110 @@ def show_status_dashboard(animate: bool = False) -> None:
 # CORE INVESTIGATION ENGINE WITH LIVE PROGRESS
 # -----------------------------------------------------------------------------
 
+def _persist_cli_investigation(
+    path: Path,
+    contents: bytes,
+    parsed: Any,
+    run_ai: bool = False,
+) -> Investigation:
+    """Persist a parsed email investigation to the local database cleanly."""
+    import hashlib
+
+    if len(contents) > settings.MAX_UPLOAD_SIZE:
+        raise ValueError(f"File size {len(contents)} exceeds max allowed {settings.MAX_UPLOAD_SIZE} bytes")
+
+    if settings.STORE_RAW_EMAIL:
+        stored_path, sha256, file_size = storage.store(path.name, contents)
+    else:
+        stored_path = ""
+        sha256 = hashlib.sha256(contents).hexdigest()
+        file_size = len(contents)
+
+    inv_id = str(uuid.uuid4())
+    ext_id = f"INV-{inv_id[:8].upper()}"
+
+    db = SessionLocal()
+    try:
+        investigation = Investigation(
+            id=inv_id,
+            external_id=ext_id,
+            status="EXTRACTING",
+            subject=parsed.subject or "(no subject)",
+            sender=parsed.from_addr or "(unknown)",
+            verdict="inconclusive",
+            risk_score=0.0,
+            confidence=0.0,
+            score_version=settings.SCORE_VERSION,
+            summary="Deterministic analysis queued.",
+        )
+        db.add(investigation)
+
+        artifact = EmailArtifact(
+            investigation_id=inv_id,
+            filename=path.name,
+            file_path=stored_path,
+            file_size=file_size,
+            mime_type="message/rfc822",
+            sha256=sha256,
+            plain_body=parsed.plain_body,
+            html_body=parsed.html_body,
+        )
+        db.add(artifact)
+        db.flush()
+
+        for h in parsed.headers[:settings.MAX_HEADER_COUNT]:
+            db.add(DBHeader(artifact_id=artifact.id, name=h.name[:200], value=h.value[:2000]))
+
+        for attachment in parsed.attachments[:settings.MAX_ATTACHMENTS]:
+            db.add(DBAttachment(
+                artifact_id=artifact.id, filename=attachment.filename[:200], mime_type=attachment.mime_type[:100],
+                size=attachment.size, sha256=attachment.sha256, extension=attachment.extension,
+                is_suspicious=attachment.is_suspicious, magic_bytes=attachment.magic_bytes,
+            ))
+
+        for ind in parsed.indicators[:settings.MAX_INDICATORS]:
+            db.add(DBIndicator(
+                investigation_id=inv_id, type=ind.type, raw_value=ind.raw_value[:500],
+                normalized_value=ind.normalized_value[:500], threat_verdict="unknown",
+                reputation_score=0.0, is_private=ind.is_private,
+            ))
+
+        for auth in parsed.auth_results:
+            db.add(DBAuthResult(
+                investigation_id=inv_id, protocol=auth.protocol, result=auth.result, details=auth.details,
+            ))
+
+        for hop in parsed.hops[:50]:
+            db.add(DBHop(
+                investigation_id=inv_id, hop_number=hop.hop_number, from_host=hop.from_host,
+                by_host=hop.by_host, ip_address=hop.ip_address, timestamp=hop.timestamp,
+            ))
+
+        run_deterministic_analysis(parsed, investigation_id=inv_id, db=db)
+
+        provider = ThreatIntelProvider()
+        for indicator in investigation.indicators[:settings.MAX_INDICATORS]:
+            if indicator.type == "IP":
+                res = provider.lookup_ip(indicator.normalized_value)
+            elif indicator.type == "DOMAIN":
+                res = provider.lookup_domain(indicator.normalized_value)
+            elif indicator.type == "URL":
+                res = provider.lookup_url(indicator.normalized_value)
+            else:
+                continue
+            indicator.threat_verdict = res.verdict
+            indicator.reputation_score = res.confidence / 100.0
+
+        if run_ai:
+            run_investigation_ai(db, investigation)
+
+        db.commit()
+        db.refresh(investigation)
+        return investigation
+    finally:
+        db.close()
+
+
 def analyze_file(file_path: str, run_ai: bool = False, verbose: bool = False) -> Investigation:
     """Analyze a single .eml file and store the investigation in the database."""
     t = get_theme()
@@ -399,6 +507,8 @@ def analyze_file(file_path: str, run_ai: bool = False, verbose: bool = False) ->
 
     if not contents:
         raise ValueError("File is empty")
+    if len(contents) > settings.MAX_UPLOAD_SIZE:
+        raise ValueError(f"File size {len(contents)} exceeds max allowed {settings.MAX_UPLOAD_SIZE} bytes")
 
     show_anim = ACTIVE_CONFIG.get("show_animations", True)
 
@@ -410,197 +520,15 @@ def analyze_file(file_path: str, run_ai: bool = False, verbose: bool = False) ->
             TimeElapsedColumn(),
             console=console,
         ) as progress:
-            t1 = progress.add_task("Storing artifact securely...", total=100, color=t['primary'])
-            stored_path, sha256, file_size = storage.store(path.name, contents)
-            progress.update(t1, completed=30, description="Extracting MIME structure & RFC822 headers...")
-            time.sleep(0.08)
-
-            parsed = parse_email(contents)
-            progress.update(t1, completed=60, description="Executing deterministic heuristic pipelines...")
-            time.sleep(0.08)
-
-            inv_id = str(uuid.uuid4())
-            ext_id = f"INV-{inv_id[:8].upper()}"
-
-            db = SessionLocal()
-            try:
-                investigation = Investigation(
-                    id=inv_id,
-                    external_id=ext_id,
-                    status="EXTRACTING",
-                    subject=parsed.subject or "(no subject)",
-                    sender=parsed.from_addr or "(unknown)",
-                    verdict="inconclusive",
-                    risk_score=0.0,
-                    confidence=0.0,
-                    summary="Deterministic analysis queued.",
-                )
-                db.add(investigation)
-
-                artifact = EmailArtifact(
-                    investigation_id=inv_id,
-                    filename=path.name,
-                    file_path=stored_path,
-                    file_size=file_size,
-                    mime_type="message/rfc822",
-                    sha256=sha256,
-                    plain_body=parsed.plain_body,
-                    html_body=parsed.html_body,
-                )
-                db.add(artifact)
-                db.flush()
-
-                for h in parsed.headers[:100]:
-                    db.add(DBHeader(artifact_id=artifact.id, name=h.name, value=h.value))
-
-                for attachment in parsed.attachments:
-                    db.add(DBAttachment(
-                        artifact_id=artifact.id, filename=attachment.filename, mime_type=attachment.mime_type,
-                        size=attachment.size, sha256=attachment.sha256, extension=attachment.extension,
-                        is_suspicious=attachment.is_suspicious, magic_bytes=attachment.magic_bytes,
-                    ))
-
-                for ind in parsed.indicators:
-                    db.add(DBIndicator(
-                        investigation_id=inv_id,
-                        type=ind.type,
-                        raw_value=ind.raw_value,
-                        normalized_value=ind.normalized_value,
-                        threat_verdict="unknown",
-                        reputation_score=0.0,
-                        is_private=ind.is_private,
-                    ))
-
-                for auth in parsed.auth_results:
-                    db.add(DBAuthResult(
-                        investigation_id=inv_id,
-                        protocol=auth.protocol,
-                        result=auth.result,
-                        details=auth.details,
-                    ))
-
-                for hop in parsed.hops:
-                    db.add(DBHop(
-                        investigation_id=inv_id,
-                        hop_number=hop.hop_number,
-                        from_host=hop.from_host,
-                        by_host=hop.by_host,
-                        ip_address=hop.ip_address,
-                        timestamp=hop.timestamp,
-                    ))
-
-                # Phase 2 analysis
-                run_deterministic_analysis(parsed, investigation_id=inv_id, db=db)
-
-                progress.update(t1, completed=80, description="Querying threat intelligence database...")
-                time.sleep(0.06)
-
-                provider = ThreatIntelProvider()
-                for indicator in investigation.indicators:
-                    if indicator.type == "IP":
-                        res = provider.lookup_ip(indicator.normalized_value)
-                    elif indicator.type == "DOMAIN":
-                        res = provider.lookup_domain(indicator.normalized_value)
-                    elif indicator.type == "URL":
-                        res = provider.lookup_url(indicator.normalized_value)
-                    else:
-                        continue
-                    indicator.threat_verdict = res.verdict
-                    indicator.reputation_score = res.confidence / 100.0
-
-                if run_ai:
-                    progress.update(t1, completed=90, description="Running AI multi-agent enrichment...")
-                    run_investigation_ai(db, investigation)
-
-                db.commit()
-                db.refresh(investigation)
-                progress.update(t1, completed=100, description="Analysis completed successfully!")
-                time.sleep(0.05)
-                return investigation
-            finally:
-                db.close()
-    else:
-        # Non-animated direct run
-        stored_path, sha256, file_size = storage.store(path.name, contents)
-        parsed = parse_email(contents)
-        inv_id = str(uuid.uuid4())
-        ext_id = f"INV-{inv_id[:8].upper()}"
-
-        db = SessionLocal()
-        try:
-            investigation = Investigation(
-                id=inv_id,
-                external_id=ext_id,
-                status="EXTRACTING",
-                subject=parsed.subject or "(no subject)",
-                sender=parsed.from_addr or "(unknown)",
-                verdict="inconclusive",
-                risk_score=0.0,
-                confidence=0.0,
-                summary="Deterministic analysis queued.",
-            )
-            db.add(investigation)
-
-            artifact = EmailArtifact(
-                investigation_id=inv_id,
-                filename=path.name,
-                file_path=stored_path,
-                file_size=file_size,
-                mime_type="message/rfc822",
-                sha256=sha256,
-                plain_body=parsed.plain_body,
-                html_body=parsed.html_body,
-            )
-            db.add(artifact)
-            db.flush()
-
-            for h in parsed.headers[:100]:
-                db.add(DBHeader(artifact_id=artifact.id, name=h.name, value=h.value))
-            for attachment in parsed.attachments:
-                db.add(DBAttachment(
-                    artifact_id=artifact.id, filename=attachment.filename, mime_type=attachment.mime_type,
-                    size=attachment.size, sha256=attachment.sha256, extension=attachment.extension,
-                    is_suspicious=attachment.is_suspicious, magic_bytes=attachment.magic_bytes,
-                ))
-            for ind in parsed.indicators:
-                db.add(DBIndicator(
-                    investigation_id=inv_id, type=ind.type, raw_value=ind.raw_value,
-                    normalized_value=ind.normalized_value, threat_verdict="unknown",
-                    reputation_score=0.0, is_private=ind.is_private,
-                ))
-            for auth in parsed.auth_results:
-                db.add(DBAuthResult(
-                    investigation_id=inv_id, protocol=auth.protocol, result=auth.result, details=auth.details,
-                ))
-            for hop in parsed.hops:
-                db.add(DBHop(
-                    investigation_id=inv_id, hop_number=hop.hop_number, from_host=hop.from_host,
-                    by_host=hop.by_host, ip_address=hop.ip_address, timestamp=hop.timestamp,
-                ))
-
-            run_deterministic_analysis(parsed, investigation_id=inv_id, db=db)
-
-            provider = ThreatIntelProvider()
-            for indicator in investigation.indicators:
-                if indicator.type == "IP":
-                    res = provider.lookup_ip(indicator.normalized_value)
-                elif indicator.type == "DOMAIN":
-                    res = provider.lookup_domain(indicator.normalized_value)
-                elif indicator.type == "URL":
-                    res = provider.lookup_url(indicator.normalized_value)
-                else:
-                    continue
-                indicator.threat_verdict = res.verdict
-                indicator.reputation_score = res.confidence / 100.0
-
-            if run_ai:
-                run_investigation_ai(db, investigation)
-
-            db.commit()
-            db.refresh(investigation)
+            t1 = progress.add_task("Extracting MIME structure & RFC822 headers...", total=100, color=t['primary'])
+            parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
+            progress.update(t1, completed=50, description="Executing deterministic analysis & persistence...")
+            investigation = _persist_cli_investigation(path, contents, parsed, run_ai=run_ai)
+            progress.update(t1, completed=100, description="Analysis completed successfully!")
             return investigation
-        finally:
-            db.close()
+
+    parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
+    return _persist_cli_investigation(path, contents, parsed, run_ai=run_ai)
 
 
 # -----------------------------------------------------------------------------
@@ -634,11 +562,21 @@ def print_investigation_report(inv_id_or_ext: str, json_output: bool = False, ex
                 "confidence_level": inv.confidence_level,
                 "summary": inv.summary,
                 "score_breakdown": inv.score_breakdown,
+                "score_version": getattr(inv, "score_version", settings.SCORE_VERSION),
                 "created_at": inv.created_at.isoformat() if inv.created_at else None,
                 "findings": [{"severity": f.severity, "category": f.category, "title": f.title, "description": f.description, "points": f.points} for f in inv.findings],
                 "indicators": [{"type": i.type, "value": i.normalized_value, "threat_verdict": i.threat_verdict, "reputation_score": i.reputation_score} for i in inv.indicators],
                 "auth_results": [{"protocol": a.protocol, "result": a.result, "details": a.details} for a in inv.auth_results],
                 "hops": [{"hop": h.hop_number, "from": h.from_host, "by": h.by_host, "ip": h.ip_address, "timestamp": h.timestamp} for h in inv.hops],
+                "ai_audits": [
+                    {
+                        "agent": a.agent,
+                        "model": a.model,
+                        "validation_status": a.validation_status,
+                        "output": a.output,
+                    }
+                    for a in inv.ai_audits
+                ],
             }
             console.print_json(data=data)
             return
@@ -1581,7 +1519,7 @@ def _run_explain_command(args) -> None:
         console.print(f"[{t['primary']} bold]🔍 Explaining:[/] {eml_path.name}")
         with open(eml_path, "rb") as f:
             raw = f.read()
-        parsed = parse_email(raw)
+        parsed = parse_email(raw, max_mime_depth=settings.MAX_MIME_DEPTH)
         inv_id = None
     else:
         # Load from DB artifact
@@ -1591,10 +1529,11 @@ def _run_explain_command(args) -> None:
         try:
             from app.api.routes.investigations import get_investigation_or_404
             inv = get_investigation_or_404(db, inv_id)
-            artifact_path = Path(storage.get_path(inv.artifact_id)) if hasattr(inv, "artifact_id") else None
-            if artifact_path and artifact_path.exists():
+            stored_path = inv.artifacts[0].file_path if inv.artifacts else ""
+            artifact_path = Path(stored_path).resolve() if stored_path else None
+            if artifact_path and artifact_path.is_file():
                 raw = artifact_path.read_bytes()
-                parsed = parse_email(raw)
+                parsed = parse_email(raw, max_mime_depth=settings.MAX_MIME_DEPTH)
             else:
                 err_console.print(f"[{t['danger']}]Artifact not found for {inv_id}[/]")
                 return
@@ -1694,6 +1633,7 @@ def _run_watch_command(args) -> None:
 
 
 def main():
+    _init_cli_db()
     # Shared theme/border args added to every subcommand that renders UI
     def _add_ui_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--theme", choices=list(THEMES.keys()), help="Override UI theme for this run")

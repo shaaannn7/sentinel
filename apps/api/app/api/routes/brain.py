@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict
 
@@ -97,18 +98,22 @@ def explain_investigation(
 
     inv = get_investigation_or_404(db, investigation_id)
 
-    # Resolve artifact path
+    # Resolve stored artifact path safely
     artifact_path = None
-    if hasattr(app_main, "storage") and hasattr(inv, "artifact_id") and inv.artifact_id:
-        try:
-            artifact_path = Path(app_main.storage.get_path(inv.artifact_id))
-        except Exception:
-            pass
+    if inv.artifacts:
+        stored_path = inv.artifacts[0].file_path
+        if stored_path:
+            candidate = Path(stored_path).resolve()
+            upload_root = Path(getattr(getattr(app_main, "storage", None), "upload_dir", settings.UPLOAD_DIR)).resolve()
+            try:
+                if os.path.commonpath((str(candidate), str(upload_root))) == str(upload_root) and candidate.is_file():
+                    artifact_path = candidate
+            except ValueError:
+                artifact_path = None
 
-    if not artifact_path or not artifact_path.exists():
-        # Look in artifacts folder directly
-        candidate = Path("artifacts") / f"{inv.id}.eml"
-        if candidate.exists():
+    if not artifact_path:
+        candidate = (Path("artifacts") / f"{inv.id}.eml").resolve()
+        if candidate.is_file():
             artifact_path = candidate
 
     if not artifact_path or not artifact_path.exists():

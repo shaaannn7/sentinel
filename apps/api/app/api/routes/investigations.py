@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import logging
 import uuid
@@ -100,10 +101,15 @@ async def create_investigation(
             headers={"X-Request-ID": request.state.request_id},
         )
 
-    # 2. Safely store artifact and get SHA-256 + path
+    # 2. Safely store artifact (if enabled) and get SHA-256 + path
     try:
-        from app import main as app_main
-        file_path, sha256, file_size = app_main.storage.store(file.filename, contents)
+        if settings.STORE_RAW_EMAIL:
+            from app import main as app_main
+            file_path, sha256, file_size = app_main.storage.store(file.filename, contents)
+        else:
+            file_path = ""
+            sha256 = hashlib.sha256(contents).hexdigest()
+            file_size = len(contents)
     except HTTPException:
         raise
     except Exception:
@@ -114,9 +120,9 @@ async def create_investigation(
             headers={"X-Request-ID": request.state.request_id},
         )
 
-    # 3. Create database records
+    # 3. Create database records with unique, unguessable identifiers
     inv_id = str(uuid.uuid4())
-    ext_id = f"INV-{sha256[:8].upper()}"
+    ext_id = f"INV-{inv_id[:8].upper()}"
 
     investigation = Investigation(
         id=inv_id,
@@ -214,6 +220,8 @@ async def analyze_investigation(
     if not investigation.artifacts:
         raise HTTPException(status_code=409, detail="No email artifact available")
     artifact = investigation.artifacts[0]
+    if not artifact.file_path:
+        raise HTTPException(status_code=409, detail="Raw email artifact was not retained (STORE_RAW_EMAIL=false)")
     try:
         with open(artifact.file_path, "rb") as handle:
             parsed = parse_email(handle.read(), max_mime_depth=settings.MAX_MIME_DEPTH)

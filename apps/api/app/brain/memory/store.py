@@ -12,6 +12,7 @@ No external dependencies — stdlib only + numpy.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -23,6 +24,13 @@ from typing import Any, Dict, List, Optional, Set
 logger = logging.getLogger(__name__)
 
 MEMORY_PATH = Path(__file__).resolve().parent / "threat_memory.json"
+
+
+def _default_runtime_memory_path() -> Path:
+    from app.core.config import settings
+    if settings.THREAT_MEMORY_PATH and settings.THREAT_MEMORY_PATH.strip():
+        return Path(settings.THREAT_MEMORY_PATH.strip())
+    return Path(settings.UPLOAD_DIR) / "threat_memory.json"
 
 _DEFAULT_MEMORY: Dict[str, Any] = {
     "version": 1,
@@ -41,8 +49,8 @@ class MemoryStore:
 
     _instance: Optional["MemoryStore"] = None
 
-    def __init__(self, path: Path = MEMORY_PATH) -> None:
-        self._path = path
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self._path = path if path is not None else _default_runtime_memory_path()
         self._data: Dict[str, Any] = {}
         self._load()
 
@@ -69,9 +77,9 @@ class MemoryStore:
                 return
             except Exception as exc:
                 logger.warning("memory.store: load failed (%s) — starting fresh", exc)
-        self._data = dict(_DEFAULT_MEMORY)
+        self._data = copy.deepcopy(_DEFAULT_MEMORY)
         self._data["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        self._data["confirmed_safe"]   = set()
+        self._data["confirmed_safe"] = set()
         self._data["confirmed_threat"] = set()
 
     def save(self) -> None:

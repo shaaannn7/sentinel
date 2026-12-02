@@ -61,17 +61,11 @@ def run(parsed: ParsedEmail, investigation_id: str | None = None, db: Session | 
     score = calculate(all_findings, len(all_evidence), parsed)
     timeline = build(parsed, results)
 
-    # ── Brain Intelligence Layer ─────────────────────────────────────────────
+    # ── Advisory Brain Enrichment Layer ──────────────────────────────────────
     brain_result = None
     try:
         from app.brain.orchestrator import Brain
         brain_result = Brain.analyse(parsed, score, investigation_id=investigation_id)
-        # Promote brain verdict/score when brain is more confident
-        _SEVERITY = {"BENIGN": 0, "SUSPICIOUS": 1, "PHISHING": 2, "MALICIOUS": 3}
-        if _SEVERITY.get(brain_result.verdict, 0) >= _SEVERITY.get(score.verdict, 0):
-            # Use brain risk_score as enriched score; keep ScoreResult object intact
-            # (the _persist call below will use brain values when present)
-            pass
     except Exception as _brain_exc:
         logger.warning("brain_layer_skipped: %s", _brain_exc)
     # ────────────────────────────────────────────────────────────────────────
@@ -121,27 +115,23 @@ def _persist(db: Session, investigation_id: str, evidence_items, findings, timel
     investigation = db.get(Investigation, investigation_id)
     if investigation:
         investigation.status = "completed"
-        # Use brain-enriched verdict/score when available
+        # Deterministic scoring is the authoritative source of truth.
+        investigation.verdict = score.verdict.lower()
+        investigation.risk_score = score.score
+        investigation.confidence = score.completeness
+        investigation.confidence_level = score.confidence
+        base_summary = (
+            f"{score.verdict.title()} assessment ({score.score:.0f}/100, {score.confidence.lower()} confidence). "
+            f"{len(findings)} evidence-backed finding(s); evidence completeness {score.completeness:.0f}%."
+        )
         if brain_result:
-            investigation.verdict      = brain_result.verdict.lower()
-            investigation.risk_score   = brain_result.risk_score
-            investigation.confidence   = score.completeness
-            investigation.confidence_level = brain_result.confidence
             investigation.summary = (
-                f"[Brain v2] {brain_result.verdict.title()} — score {brain_result.risk_score}/100 "
-                f"({brain_result.confidence.lower()} confidence). "
-                f"{brain_result.explanation}"
+                f"{base_summary} Advisory Brain v2: {brain_result.verdict.lower()} "
+                f"({brain_result.risk_score}/100, {brain_result.confidence.lower()} confidence)."
             )
         else:
-            investigation.verdict      = score.verdict.lower()
-            investigation.risk_score   = score.score
-            investigation.confidence   = score.completeness
-            investigation.confidence_level = score.confidence
-            investigation.summary = (
-                f"{score.verdict.title()} assessment ({score.score:.0f}/100, {score.confidence.lower()} confidence). "
-                f"{len(findings)} evidence-backed finding(s); evidence completeness {score.completeness:.0f}%."
-            )
-        investigation.score_breakdown   = score.breakdown
-        investigation.score_version     = getattr(score, "score_version", "2026.10")
+            investigation.summary = base_summary
+        investigation.score_breakdown = score.breakdown
+        investigation.score_version = getattr(score, "score_version", "2026.10")
         investigation.analysis_warnings = warnings
     db.flush()
