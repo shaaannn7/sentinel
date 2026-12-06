@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Literal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.auth import AuthUser
@@ -36,6 +39,12 @@ from app.services.outbound.dispatcher import (
     dispatch_investigation_events,
 )
 from app.services.outbound.http_client import resolve_integration_url
+from app.services.outbound.siem import (
+    export_cef_lines,
+    export_jsonl_lines,
+    export_stix_bundle,
+    safe_export_filename,
+)
 
 router = APIRouter(tags=["outbound"])
 
@@ -410,3 +419,65 @@ def dispatch_investigation_outbound(
         failed=failed,
         deliveries=[DeliveryLogResponse.model_validate(row) for row in logs],
     )
+
+
+def _render_siem_response(investigations: list[Investigation], *, export_format: str, filename_stem: str) -> Response:
+    if export_format == "stix":
+        return JSONResponse(
+            content=export_stix_bundle(investigations),
+            media_type="application/stix+json",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_export_filename(filename_stem, "stix.json")}"'
+            },
+        )
+    if export_format == "cef":
+        return Response(
+            content=export_cef_lines(investigations),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_export_filename(filename_stem, "cef")}"'
+            },
+        )
+    return Response(
+        content=export_jsonl_lines(investigations),
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_export_filename(filename_stem, "jsonl")}"'
+        },
+    )
+
+
+@router.get("/api/v1/investigations/{investigation_id}/export")
+def export_investigation_siem(
+    investigation_id: str,
+    format: Literal["stix", "cef", "jsonl"] = Query(default="stix"),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:read")),
+):
+    """Export one tenant-scoped investigation and its indicators in STIX 2.1, CEF, or JSONL."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    inv = repo.get_investigation_or_404(investigation_id)
+    return _render_siem_response([inv], export_format=format, filename_stem=inv.external_id or inv.id)
+
+
+@router.get("/api/v1/siem/events")
+def export_siem_events(
+    format: Literal["stix", "cef", "jsonl"] = Query(default="jsonl"),
+    since: datetime | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:read")),
+):
+    """Stream tenant-scoped completed/partial investigations and IOCs for SIEM collectors."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    query = repo.query_investigations().filter(Investigation.status.in_(["completed", "partial"]))
+    if since is not None:
+        query = query.filter(Investigation.updated_at >= since)
+    investigations = (
+        query.order_by(Investigation.updated_at.asc(), Investigation.id.asc())
+        .limit(limit)
+        .all()
+    )
+    return _render_siem_response(investigations, export_format=format, filename_stem="siem-events")
