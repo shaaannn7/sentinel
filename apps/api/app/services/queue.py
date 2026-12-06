@@ -130,7 +130,13 @@ def release_tenant_active_slot(tenant_id: str, conn: Optional[redis.Redis] = Non
 
 
 def get_tenant_queue_stats(tenant_id: str, conn: Optional[redis.Redis] = None) -> dict[str, Any]:
-    """Inspect current Redis queued/active counts and global failed job registry size."""
+    """Inspect current Redis queued/active counts, global DLQ count, and provider circuit breakers."""
+    from app.services.resilience import llm_breaker, threat_intel_breaker
+
+    breakers = {
+        "threat_intel": threat_intel_breaker.snapshot(),
+        "llm": llm_breaker.snapshot(),
+    }
     try:
         client = conn or get_redis_connection()
         queued_raw = cast(bytes | str | int | None, client.get(_queued_counter_key(tenant_id)))
@@ -145,6 +151,7 @@ def get_tenant_queue_stats(tenant_id: str, conn: Optional[redis.Redis] = None) -
             "tenant_queued": queued,
             "tenant_active": active,
             "global_failed_registry": len(failed_registry),
+            "circuit_breakers": breakers,
         }
     except Exception:
         return {
@@ -153,6 +160,7 @@ def get_tenant_queue_stats(tenant_id: str, conn: Optional[redis.Redis] = None) -
             "tenant_queued": 0,
             "tenant_active": 0,
             "global_failed_registry": 0,
+            "circuit_breakers": breakers,
         }
 
 

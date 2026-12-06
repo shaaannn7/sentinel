@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import time
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 
 from app.core.config import settings
+from app.services.resilience import CircuitBreaker, CircuitBreakerOpenError, llm_breaker, run_with_resilience
 
 
 class LLMUnavailableError(RuntimeError):
@@ -39,12 +41,18 @@ class MockLLM(BaseLLM):
 
 
 class OpenAILLM(BaseLLM):
-    """OpenAI-compatible JSON client with no tools enabled."""
+    """OpenAI-compatible JSON client with no tools, circuit breaking, and cost telemetry."""
+
+    def __init__(self, breaker: Optional[CircuitBreaker] = None) -> None:
+        self.breaker = breaker or llm_breaker
+        self.last_usage: dict[str, Any] = {}
 
     def get_response(self, prompt: str) -> str:
         if not settings.LLM_API_KEY:
             raise LLMUnavailableError("LLM API key is not configured")
-        try:
+
+        def _invoke() -> str:
+            started = time.monotonic()
             response = httpx.post(
                 settings.LLM_API_URL.rstrip("/") + "/chat/completions",
                 headers={"Authorization": f"Bearer {settings.LLM_API_KEY}"},
@@ -61,8 +69,21 @@ class OpenAILLM(BaseLLM):
             )
             response.raise_for_status()
             data = response.json()
-            return data["choices"][0]["message"]["content"]
-        except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+            usage = data.get("usage") if isinstance(data, dict) else None
+            self.last_usage = {
+                "model": settings.LLM_MODEL,
+                "latency_ms": int((time.monotonic() - started) * 1000),
+                "prompt_tokens": int(usage.get("prompt_tokens", 0)) if isinstance(usage, dict) else 0,
+                "completion_tokens": int(usage.get("completion_tokens", 0)) if isinstance(usage, dict) else 0,
+                "total_tokens": int(usage.get("total_tokens", 0)) if isinstance(usage, dict) else 0,
+            }
+            return str(data["choices"][0]["message"]["content"])
+
+        try:
+            return run_with_resilience(self.breaker, _invoke)
+        except CircuitBreakerOpenError as exc:
+            raise LLMUnavailableError(str(exc)) from exc
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, TimeoutError) as exc:
             raise LLMUnavailableError("LLM request failed or returned an invalid response") from exc
 
 

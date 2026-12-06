@@ -11,8 +11,17 @@ import hashlib
 import ipaddress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 from urllib.parse import urlparse
+
+from app.core.config import settings
+from app.services.resilience import (
+    CircuitBreaker,
+    IndicatorCache,
+    default_indicator_cache,
+    run_with_resilience,
+    threat_intel_breaker,
+)
 
 IndicatorType = Literal["ip", "domain", "url"]
 
@@ -211,7 +220,7 @@ is_safe_for_external_lookup = is_safe_ip
 
 
 class ThreatIntelProvider:
-    """Deterministic mock threat-intel provider with strict SSRF defense."""
+    """Deterministic mock threat-intel provider with SSRF defense, TTL cache, and circuit breaker."""
 
     SOURCE_NAME = "mock-threat-intel"
     _KNOWN_CATEGORIES = (
@@ -224,6 +233,21 @@ class ThreatIntelProvider:
         "spam",
         "tor-exit",
     )
+
+    def __init__(
+        self,
+        *,
+        breaker: Optional[CircuitBreaker] = None,
+        cache: Optional[IndicatorCache] = None,
+        cache_ttl_seconds: Optional[int] = None,
+    ) -> None:
+        self.breaker = breaker or threat_intel_breaker
+        self.cache = cache or default_indicator_cache
+        self.cache_ttl_seconds = (
+            cache_ttl_seconds if cache_ttl_seconds is not None else settings.THREAT_INTEL_CACHE_TTL_SECONDS
+        )
+        self.cache_hits = 0
+        self.cache_misses = 0
 
     def lookup_ip(self, ip: str) -> ThreatIntelResult:
         if not is_safe_ip(ip):
@@ -282,6 +306,26 @@ class ThreatIntelProvider:
             raise ValueError("indicator must be a non-empty string")
 
         normalized = self._normalize(indicator, indicator_type)
+        cache_key = IndicatorCache.build_key(self.SOURCE_NAME, indicator_type, normalized)
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            self.cache_hits += 1
+            return ThreatIntelResult(**cached)
+
+        self.cache_misses += 1
+        result = run_with_resilience(
+            self.breaker,
+            lambda: self._perform_lookup(indicator, normalized, indicator_type),
+        )
+        self.cache.set(cache_key, result.to_dict(), ttl_seconds=self.cache_ttl_seconds)
+        return result
+
+    def _perform_lookup(
+        self,
+        indicator: str,
+        normalized: str,
+        indicator_type: IndicatorType,
+    ) -> ThreatIntelResult:
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
         verdict_bucket = int(digest[:2], 16)

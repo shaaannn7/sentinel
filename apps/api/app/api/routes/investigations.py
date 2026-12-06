@@ -48,6 +48,7 @@ from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
 from app.services.queue import enqueue_analysis_job, requeue_investigation, resolve_queue_mode
+from app.services.resilience import CircuitBreakerOpenError
 from app.services.threat_intel import ThreatIntelProvider
 
 router = APIRouter(
@@ -351,7 +352,14 @@ async def enrich_indicators(
 ):
     """Enrich globally routable indicators using the configured provider boundary."""
     investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
-    results = _enrich_investigation_indicators(investigation)
+    try:
+        results = _enrich_investigation_indicators(investigation)
+    except CircuitBreakerOpenError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
     db.commit()
     return {"investigation_id": investigation.id, "results": results}
 

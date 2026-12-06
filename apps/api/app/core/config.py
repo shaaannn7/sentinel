@@ -112,6 +112,13 @@ class Settings(BaseSettings):
     WORKER_TENANT_MAX_CONCURRENT: int = 4
     WORKER_INFLIGHT_TTL_SECONDS: int = 3600
 
+    PROVIDER_CB_FAILURE_THRESHOLD: int = 3
+    PROVIDER_CB_RESET_SECONDS: float = 30.0
+    PROVIDER_RETRY_ATTEMPTS: int = 2
+    PROVIDER_RETRY_BASE_SECONDS: float = 0.05
+    THREAT_INTEL_CACHE_TTL_SECONDS: int = 300
+    THREAT_INTEL_TIMEOUT_SECONDS: float = 5.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
