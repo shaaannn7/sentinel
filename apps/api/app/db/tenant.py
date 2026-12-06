@@ -11,6 +11,7 @@ from sqlalchemy.orm import Query, Session
 
 from app.models.ai_audit import AIAudit
 from app.models.api_key import ApiKeyRecord
+from app.models.connector import IngestedMessage, MailConnector, TenantEncryptionKey
 from app.models.email_artifact import EmailArtifact
 from app.models.investigation import Investigation
 from app.models.tenant import (
@@ -39,11 +40,19 @@ TENANT_OWNED_TABLES: tuple[str, ...] = (
     "api_keys",
 )
 
+CONNECTOR_TENANT_TABLES: tuple[str, ...] = (
+    "tenant_encryption_keys",
+    "mail_connectors",
+    "ingested_messages",
+)
 
-def build_postgres_rls_statements() -> list[str]:
+ALL_TENANT_OWNED_TABLES: tuple[str, ...] = TENANT_OWNED_TABLES + CONNECTOR_TENANT_TABLES
+
+
+def build_postgres_rls_statements(tables: tuple[str, ...] = TENANT_OWNED_TABLES) -> list[str]:
     """Generate PostgreSQL Row-Level Security statements for every tenant-owned table."""
     statements: list[str] = []
-    for table in TENANT_OWNED_TABLES:
+    for table in tables:
         policy = f"{table}_tenant_isolation"
         statements.append(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         statements.append(f"DROP POLICY IF EXISTS {policy} ON {table}")
@@ -55,10 +64,10 @@ def build_postgres_rls_statements() -> list[str]:
     return statements
 
 
-def drop_postgres_rls_statements() -> list[str]:
+def drop_postgres_rls_statements(tables: tuple[str, ...] = TENANT_OWNED_TABLES) -> list[str]:
     """Generate reversible RLS teardown statements for Postgres downgrades."""
     statements: list[str] = []
-    for table in reversed(TENANT_OWNED_TABLES):
+    for table in reversed(tables):
         policy = f"{table}_tenant_isolation"
         statements.append(f"DROP POLICY IF EXISTS {policy} ON {table}")
         statements.append(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
@@ -167,6 +176,27 @@ class TenantRepository:
             EmailArtifact.investigation_id == investigation_id,
         )
 
+    def query_connectors(self) -> Query[MailConnector]:
+        return self.db.query(MailConnector).filter(MailConnector.tenant_id == self.tenant_id)
+
+    def get_connector_or_404(self, connector_id: str) -> MailConnector:
+        connector = (
+            self.query_connectors()
+            .filter(MailConnector.id == connector_id)
+            .first()
+        )
+        if not connector:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+        return connector
+
+    def query_ingested_messages(self) -> Query[IngestedMessage]:
+        return self.db.query(IngestedMessage).filter(IngestedMessage.tenant_id == self.tenant_id)
+
+    def query_encryption_keys(self) -> Query[TenantEncryptionKey]:
+        return self.db.query(TenantEncryptionKey).filter(
+            TenantEncryptionKey.tenant_id == self.tenant_id
+        )
+
     def delete_investigation(self, inv: Investigation) -> list[str]:
         """Stage deletion of one tenant-scoped investigation and return its stored artifact paths."""
         artifact_paths = [art.file_path for art in inv.artifacts if art.file_path]
@@ -203,6 +233,9 @@ class TenantRepository:
                 artifact_paths.append(art.file_path)
 
         self.db.flush()
+        self.query_ingested_messages().delete(synchronize_session=False)
+        self.query_connectors().delete(synchronize_session=False)
+        self.query_encryption_keys().delete(synchronize_session=False)
         self.query_api_keys().delete(synchronize_session=False)
         self.db.query(RefreshTokenRecord).filter(
             RefreshTokenRecord.organization_id == self.tenant_id

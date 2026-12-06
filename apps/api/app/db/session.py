@@ -104,6 +104,14 @@ def ensure_local_schema_for_engine(target_engine) -> None:
                     text("ALTER TABLE api_keys ADD COLUMN created_by_user_id VARCHAR(36)")
                 )
 
+    if any(
+        tbl not in existing_tables
+        for tbl in ("tenant_encryption_keys", "mail_connectors", "ingested_messages")
+    ):
+        from app.db.base import Base as AllBase  # noqa: F401
+
+        AllBase.metadata.create_all(bind=target_engine, checkfirst=True)
+
 
 def ensure_local_schema() -> None:
     """Apply tiny forward-compatible fixes for the standalone SQLite tool."""

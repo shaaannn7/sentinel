@@ -20,3 +20,8 @@ from app.models.tenant import (  # noqa
     RefreshTokenRecord,
     User,
 )
+from app.models.connector import (  # noqa
+    IngestedMessage,
+    MailConnector,
+    TenantEncryptionKey,
+)

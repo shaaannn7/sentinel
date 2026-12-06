@@ -119,6 +119,13 @@ class Settings(BaseSettings):
     THREAT_INTEL_CACHE_TTL_SECONDS: int = 300
     THREAT_INTEL_TIMEOUT_SECONDS: float = 5.0
 
+    CONNECTORS_ENABLED: bool = False
+    CREDENTIALS_MASTER_KEY: str = ""
+    CREDENTIALS_MASTER_KEY_PREVIOUS: str = ""
+    CONNECTOR_SYNC_MAX_MESSAGES: int = 25
+    CONNECTOR_HTTP_TIMEOUT_SECONDS: float = 15.0
+    CONNECTOR_ALLOW_INSECURE_LOCAL_HTTP: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -174,6 +181,8 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
         ("ML_MODEL_SIGNING_KEY", settings.ML_MODEL_SIGNING_KEY),
         ("JWT_SECRET", settings.JWT_SECRET),
         ("OIDC_CLIENT_SECRET", settings.OIDC_CLIENT_SECRET),
+        ("CREDENTIALS_MASTER_KEY", settings.CREDENTIALS_MASTER_KEY),
+        ("CREDENTIALS_MASTER_KEY_PREVIOUS", settings.CREDENTIALS_MASTER_KEY_PREVIOUS),
         ("ADMIN_API_KEY", settings.ADMIN_API_KEY),
         ("ANALYST_API_KEY", settings.ANALYST_API_KEY),
         ("VIEWER_API_KEY", settings.VIEWER_API_KEY),
@@ -246,3 +255,16 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
         )
     if queue_mode == "redis" and not redis_url:
         raise RuntimeError("JOB_QUEUE_MODE=redis requires a non-empty authenticated REDIS_URL")
+
+    if settings.CREDENTIALS_MASTER_KEY.strip():
+        from app.services.crypto import parse_master_key
+
+        parse_master_key(settings.CREDENTIALS_MASTER_KEY)
+    if settings.CREDENTIALS_MASTER_KEY_PREVIOUS.strip():
+        from app.services.crypto import parse_master_key
+
+        parse_master_key(settings.CREDENTIALS_MASTER_KEY_PREVIOUS)
+    if settings.CONNECTORS_ENABLED and not settings.CREDENTIALS_MASTER_KEY.strip():
+        raise RuntimeError(
+            "CONNECTORS_ENABLED=true requires a valid 32-byte CREDENTIALS_MASTER_KEY"
+        )
