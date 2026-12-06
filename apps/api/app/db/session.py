@@ -106,7 +106,14 @@ def ensure_local_schema_for_engine(target_engine) -> None:
 
     if any(
         tbl not in existing_tables
-        for tbl in ("tenant_encryption_keys", "mail_connectors", "ingested_messages")
+        for tbl in (
+            "tenant_encryption_keys",
+            "mail_connectors",
+            "ingested_messages",
+            "outbound_integrations",
+            "outbound_delivery_logs",
+            "analyst_feedback",
+        )
     ):
         from app.db.base import Base as AllBase  # noqa: F401
 

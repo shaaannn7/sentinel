@@ -12,6 +12,7 @@ from sqlalchemy.orm import Query, Session
 from app.models.ai_audit import AIAudit
 from app.models.api_key import ApiKeyRecord
 from app.models.connector import IngestedMessage, MailConnector, TenantEncryptionKey
+from app.models.outbound import AnalystFeedback, OutboundDeliveryLog, OutboundIntegration
 from app.models.email_artifact import EmailArtifact
 from app.models.investigation import Investigation
 from app.models.tenant import (
@@ -46,7 +47,15 @@ CONNECTOR_TENANT_TABLES: tuple[str, ...] = (
     "ingested_messages",
 )
 
-ALL_TENANT_OWNED_TABLES: tuple[str, ...] = TENANT_OWNED_TABLES + CONNECTOR_TENANT_TABLES
+OUTBOUND_TENANT_TABLES: tuple[str, ...] = (
+    "outbound_integrations",
+    "outbound_delivery_logs",
+    "analyst_feedback",
+)
+
+ALL_TENANT_OWNED_TABLES: tuple[str, ...] = (
+    TENANT_OWNED_TABLES + CONNECTOR_TENANT_TABLES + OUTBOUND_TENANT_TABLES
+)
 
 
 def build_postgres_rls_statements(tables: tuple[str, ...] = TENANT_OWNED_TABLES) -> list[str]:
@@ -197,6 +206,31 @@ class TenantRepository:
             TenantEncryptionKey.tenant_id == self.tenant_id
         )
 
+    def query_outbound_integrations(self) -> Query[OutboundIntegration]:
+        return self.db.query(OutboundIntegration).filter(
+            OutboundIntegration.tenant_id == self.tenant_id
+        )
+
+    def get_outbound_integration_or_404(self, integration_id: str) -> OutboundIntegration:
+        integration = (
+            self.query_outbound_integrations()
+            .filter(OutboundIntegration.id == integration_id)
+            .first()
+        )
+        if not integration:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Outbound integration not found"
+            )
+        return integration
+
+    def query_delivery_logs(self) -> Query[OutboundDeliveryLog]:
+        return self.db.query(OutboundDeliveryLog).filter(
+            OutboundDeliveryLog.tenant_id == self.tenant_id
+        )
+
+    def query_feedback(self) -> Query[AnalystFeedback]:
+        return self.db.query(AnalystFeedback).filter(AnalystFeedback.tenant_id == self.tenant_id)
+
     def delete_investigation(self, inv: Investigation) -> list[str]:
         """Stage deletion of one tenant-scoped investigation and return its stored artifact paths."""
         artifact_paths = [art.file_path for art in inv.artifacts if art.file_path]
@@ -233,6 +267,9 @@ class TenantRepository:
                 artifact_paths.append(art.file_path)
 
         self.db.flush()
+        self.query_delivery_logs().delete(synchronize_session=False)
+        self.query_feedback().delete(synchronize_session=False)
+        self.query_outbound_integrations().delete(synchronize_session=False)
         self.query_ingested_messages().delete(synchronize_session=False)
         self.query_connectors().delete(synchronize_session=False)
         self.query_encryption_keys().delete(synchronize_session=False)

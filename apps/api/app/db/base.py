@@ -25,3 +25,8 @@ from app.models.connector import (  # noqa
     MailConnector,
     TenantEncryptionKey,
 )
+from app.models.outbound import (  # noqa
+    AnalystFeedback,
+    OutboundDeliveryLog,
+    OutboundIntegration,
+)

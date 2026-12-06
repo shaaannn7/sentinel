@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.tenant import TenantRepository
 from app.models.connector import MailConnector, TenantEncryptionKey
+from app.models.outbound import OutboundIntegration
 from app.services.crypto import (
     decrypt_credentials_payload,
     encrypt_credentials_payload,
@@ -59,41 +60,45 @@ def get_or_create_active_dek(
     return rec, dek
 
 
-def seal_connector_credentials(
+def _seal_model_credentials(
     db: Session,
-    connector: MailConnector,
+    *,
+    tenant_id: str,
+    entity_id: str,
+    obj: MailConnector | OutboundIntegration,
     credentials: dict[str, Any],
 ) -> None:
-    """Encrypt credentials into connector row and store non-secret masked summary."""
     if not credentials:
-        connector.encrypted_credentials = None
-        connector.credentials_key_id = None
-        connector.credentials_masked = {}
+        obj.encrypted_credentials = None
+        obj.credentials_key_id = None
+        obj.credentials_masked = {}
         return
-    key_rec, dek = get_or_create_active_dek(db, connector.tenant_id)
-    connector.encrypted_credentials = encrypt_credentials_payload(
+    key_rec, dek = get_or_create_active_dek(db, tenant_id)
+    obj.encrypted_credentials = encrypt_credentials_payload(
         credentials,
         dek=dek,
-        tenant_id=connector.tenant_id,
-        connector_id=connector.id,
+        tenant_id=tenant_id,
+        connector_id=entity_id,
         key_id=key_rec.id,
     )
-    connector.credentials_key_id = key_rec.id
-    connector.credentials_masked = mask_credentials(credentials)
+    obj.credentials_key_id = key_rec.id
+    obj.credentials_masked = mask_credentials(credentials)
 
 
-def unseal_connector_credentials(
+def _unseal_model_credentials(
     db: Session,
-    connector: MailConnector,
+    *,
+    tenant_id: str,
+    entity_id: str,
+    obj: MailConnector | OutboundIntegration,
 ) -> dict[str, Any]:
-    """Decrypt connector credentials using the bound TenantEncryptionKey."""
-    if not connector.encrypted_credentials:
+    if not obj.encrypted_credentials:
         return {}
-    payload = json.loads(connector.encrypted_credentials)
-    key_id = str(payload.get("key_id") or connector.credentials_key_id or "")
+    payload = json.loads(obj.encrypted_credentials)
+    key_id = str(payload.get("key_id") or obj.credentials_key_id or "")
     if not key_id:
         raise ValueError("Encrypted credentials payload is missing key_id")
-    repo = TenantRepository(db, connector.tenant_id)
+    repo = TenantRepository(db, tenant_id)
     key_rec = (
         repo.query_encryption_keys()
         .filter(TenantEncryptionKey.id == key_id)
@@ -101,17 +106,73 @@ def unseal_connector_credentials(
     )
     if key_rec is None:
         raise ValueError("Bound tenant encryption key not found")
-    dek = unwrap_dek(key_rec.wrapped_dek, tenant_id=connector.tenant_id, key_id=key_rec.id)
+    dek = unwrap_dek(key_rec.wrapped_dek, tenant_id=tenant_id, key_id=key_rec.id)
     return decrypt_credentials_payload(
-        connector.encrypted_credentials,
+        obj.encrypted_credentials,
         dek=dek,
+        tenant_id=tenant_id,
+        connector_id=entity_id,
+    )
+
+
+def seal_connector_credentials(
+    db: Session,
+    connector: MailConnector,
+    credentials: dict[str, Any],
+) -> None:
+    """Encrypt credentials into connector row and store non-secret masked summary."""
+    _seal_model_credentials(
+        db,
         tenant_id=connector.tenant_id,
-        connector_id=connector.id,
+        entity_id=connector.id,
+        obj=connector,
+        credentials=credentials,
+    )
+
+
+def unseal_connector_credentials(
+    db: Session,
+    connector: MailConnector,
+) -> dict[str, Any]:
+    """Decrypt connector credentials using the bound TenantEncryptionKey."""
+    return _unseal_model_credentials(
+        db,
+        tenant_id=connector.tenant_id,
+        entity_id=connector.id,
+        obj=connector,
+    )
+
+
+def seal_outbound_credentials(
+    db: Session,
+    integration: OutboundIntegration,
+    credentials: dict[str, Any],
+) -> None:
+    """Encrypt outbound integration secrets into the row and store a masked summary."""
+    _seal_model_credentials(
+        db,
+        tenant_id=integration.tenant_id,
+        entity_id=integration.id,
+        obj=integration,
+        credentials=credentials,
+    )
+
+
+def unseal_outbound_credentials(
+    db: Session,
+    integration: OutboundIntegration,
+) -> dict[str, Any]:
+    """Decrypt outbound integration credentials using the bound TenantEncryptionKey."""
+    return _unseal_model_credentials(
+        db,
+        tenant_id=integration.tenant_id,
+        entity_id=integration.id,
+        obj=integration,
     )
 
 
 def rotate_tenant_keys(db: Session, tenant_id: str) -> tuple[int, int]:
-    """Mint a fresh tenant DEK wrapped under current KEK and re-encrypt all tenant connectors."""
+    """Mint a fresh tenant DEK wrapped under current KEK and re-encrypt all tenant secrets."""
     repo = TenantRepository(db, tenant_id)
     existing_keys = repo.query_encryption_keys().all()
     if not existing_keys:
@@ -123,13 +184,14 @@ def rotate_tenant_keys(db: Session, tenant_id: str) -> tuple[int, int]:
     new_dek = generate_dek()
     wrapped, kek_ver = wrap_dek(new_dek, tenant_id=tenant_id, key_id=new_key_id)
 
-    connectors = repo.query_connectors().all()
     reencrypted_count = 0
-    decrypted_by_connector: list[tuple[MailConnector, dict[str, Any]]] = []
-    for conn in connectors:
+    decrypted_entities: list[tuple[MailConnector | OutboundIntegration, dict[str, Any]]] = []
+    for conn in repo.query_connectors().all():
         if conn.encrypted_credentials:
-            creds = unseal_connector_credentials(db, conn)
-            decrypted_by_connector.append((conn, creds))
+            decrypted_entities.append((conn, unseal_connector_credentials(db, conn)))
+    for integ in repo.query_outbound_integrations().all():
+        if integ.encrypted_credentials:
+            decrypted_entities.append((integ, unseal_outbound_credentials(db, integ)))
 
     for old_key in existing_keys:
         if old_key.is_active:
@@ -147,15 +209,15 @@ def rotate_tenant_keys(db: Session, tenant_id: str) -> tuple[int, int]:
     db.add(new_rec)
     db.flush()
 
-    for conn, creds in decrypted_by_connector:
-        conn.encrypted_credentials = encrypt_credentials_payload(
+    for entity, creds in decrypted_entities:
+        entity.encrypted_credentials = encrypt_credentials_payload(
             creds,
             dek=new_dek,
             tenant_id=tenant_id,
-            connector_id=conn.id,
+            connector_id=entity.id,
             key_id=new_rec.id,
         )
-        conn.credentials_key_id = new_rec.id
+        entity.credentials_key_id = new_rec.id
         reencrypted_count += 1
 
     db.flush()

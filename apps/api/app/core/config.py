@@ -120,10 +120,13 @@ class Settings(BaseSettings):
     THREAT_INTEL_TIMEOUT_SECONDS: float = 5.0
 
     CONNECTORS_ENABLED: bool = False
+    OUTBOUND_INTEGRATIONS_ENABLED: bool = False
     CREDENTIALS_MASTER_KEY: str = ""
     CREDENTIALS_MASTER_KEY_PREVIOUS: str = ""
     CONNECTOR_SYNC_MAX_MESSAGES: int = 25
     CONNECTOR_HTTP_TIMEOUT_SECONDS: float = 15.0
+    OUTBOUND_HTTP_TIMEOUT_SECONDS: float = 10.0
+    UI_BASE_URL: str = "http://localhost:3000"
     CONNECTOR_ALLOW_INSECURE_LOCAL_HTTP: bool = False
 
     model_config = SettingsConfigDict(
@@ -264,7 +267,9 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
         from app.services.crypto import parse_master_key
 
         parse_master_key(settings.CREDENTIALS_MASTER_KEY_PREVIOUS)
-    if settings.CONNECTORS_ENABLED and not settings.CREDENTIALS_MASTER_KEY.strip():
+    if (
+        settings.CONNECTORS_ENABLED or settings.OUTBOUND_INTEGRATIONS_ENABLED
+    ) and not settings.CREDENTIALS_MASTER_KEY.strip():
         raise RuntimeError(
-            "CONNECTORS_ENABLED=true requires a valid 32-byte CREDENTIALS_MASTER_KEY"
+            "CONNECTORS_ENABLED=true or OUTBOUND_INTEGRATIONS_ENABLED=true requires a valid 32-byte CREDENTIALS_MASTER_KEY"
         )

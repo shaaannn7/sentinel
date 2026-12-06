@@ -24,6 +24,8 @@ Permission = Literal[
     "audit:read",
     "connectors:read",
     "connectors:manage",
+    "integrations:read",
+    "integrations:manage",
     "tenant:settings",
     "tenant:offboard",
 ]
@@ -42,6 +44,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset({
     "audit:read",
     "connectors:read",
     "connectors:manage",
+    "integrations:read",
+    "integrations:manage",
     "tenant:settings",
     "tenant:offboard",
 })
@@ -66,6 +70,8 @@ _ADMIN_PERMISSIONS: frozenset[str] = _ANALYST_PERMISSIONS | frozenset({
     "audit:read",
     "connectors:read",
     "connectors:manage",
+    "integrations:read",
+    "integrations:manage",
     "tenant:settings",
 })
 
