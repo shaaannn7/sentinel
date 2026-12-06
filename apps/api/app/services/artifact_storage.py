@@ -1,9 +1,10 @@
 """Safe file upload and artifact storage abstraction."""
 
+import hashlib
 import os
 import re
-import hashlib
 import shutil
+import uuid
 from abc import ABC, abstractmethod
 from typing import Any, Tuple
 from fastapi import HTTPException
@@ -77,6 +78,27 @@ class LocalArtifactStorage(ArtifactStorage):
             f.write(content)
 
         return target_path, sha256, size
+
+    def store_ephemeral_staging(self, filename: str, content: bytes, tenant_id: str) -> str:
+        """Persist temporary .eml bytes for queued worker parsing without writing to tenant archival dir."""
+        size = len(content)
+        if size > self.max_upload_size:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File size {size} exceeds max allowed {self.max_upload_size} bytes",
+            )
+        safe_name = self.sanitize_filename(filename)
+        safe_tenant = self._sanitize_tenant_segment(tenant_id)
+        staging_root = os.path.abspath(os.path.join(self.upload_dir, ".staging", safe_tenant))
+        if os.path.commonpath((staging_root, self.upload_dir)) != self.upload_dir:
+            raise HTTPException(status_code=400, detail="Invalid staging storage directory")
+        os.makedirs(staging_root, exist_ok=True)
+        target_path = os.path.abspath(os.path.join(staging_root, f"{uuid.uuid4().hex}_{safe_name}"))
+        if os.path.commonpath((target_path, staging_root)) != staging_root:
+            raise HTTPException(status_code=400, detail="Invalid staging file path")
+        with open(target_path, "wb") as f:
+            f.write(content)
+        return target_path
 
     def delete(self, file_path: str) -> bool:
         """Safely remove a stored artifact inside upload_dir, ignoring external paths."""

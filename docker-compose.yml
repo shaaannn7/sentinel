@@ -50,6 +50,49 @@ services:
           cpus: '1.5'
           memory: 1024M
 
+  worker:
+    build:
+      context: apps/api
+      dockerfile: Dockerfile
+    container_name: sentinel-worker
+    command: ["python", "-m", "app.worker"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      UPLOAD_DIR: /tmp/sentinel/uploads
+      DATABASE_URL: postgresql+psycopg2://sentinel:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/sentinel
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379/0
+      AUTH_ENFORCE: ${AUTH_ENFORCE:-true}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set}
+      ANALYST_API_KEY: ${ANALYST_API_KEY:?ANALYST_API_KEY must be set}
+      VIEWER_API_KEY: ${VIEWER_API_KEY:?VIEWER_API_KEY must be set}
+      JOB_QUEUE_MODE: redis
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MOCK_ENABLED: ${LLM_MOCK_ENABLED:-false}
+      THREAT_INTEL_PROVIDER: ${THREAT_INTEL_PROVIDER:-mock}
+      DEMO_MODE: ${DEMO_MODE:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - upload_data:/tmp/sentinel/uploads
+    networks:
+      - sentinel-net
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+
   web:
     build:
       context: apps/web

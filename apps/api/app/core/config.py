@@ -101,6 +101,17 @@ class Settings(BaseSettings):
     OIDC_ALLOWED_DOMAINS: str = ""
     OIDC_DEFAULT_TENANT_SLUG: str = "default"
 
+    JOB_QUEUE_MODE: str = "auto"
+    JOB_QUEUE_NAME: str = "sentinel-analysis"
+    WORKER_MAX_RETRIES: int = 3
+    WORKER_RETRY_INTERVALS: str = "2,10,30"
+    WORKER_JOB_TIMEOUT_SECONDS: int = 60
+    WORKER_CPU_LIMIT_SECONDS: int = 45
+    WORKER_MEMORY_LIMIT_MB: int = 1024
+    WORKER_TENANT_MAX_QUEUED: int = 50
+    WORKER_TENANT_MAX_CONCURRENT: int = 4
+    WORKER_INFLIGHT_TTL_SECONDS: int = 3600
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -220,3 +231,11 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
     origins = [origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()]
     if "*" in origins:
         raise RuntimeError("Production configuration requires explicit CORS_ORIGINS without wildcard '*'")
+
+    queue_mode = settings.JOB_QUEUE_MODE.strip().lower()
+    if queue_mode not in {"auto", "redis", "inline"}:
+        raise RuntimeError(
+            f"Invalid JOB_QUEUE_MODE={settings.JOB_QUEUE_MODE!r}; expected one of 'auto', 'redis', or 'inline'"
+        )
+    if queue_mode == "redis" and not redis_url:
+        raise RuntimeError("JOB_QUEUE_MODE=redis requires a non-empty authenticated REDIS_URL")

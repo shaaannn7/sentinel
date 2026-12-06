@@ -15,7 +15,9 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
+    status as http_status,
 )
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.orm import Session
@@ -36,11 +38,16 @@ from app.schemas.investigation import (
     InvestigationListResponse,
 )
 from app.services.ai_investigation import run_investigation_ai
-from app.services.analysis.orchestrator import create_investigation_records, run as run_deterministic_analysis
+from app.services.analysis.orchestrator import (
+    create_investigation_records,
+    create_queued_investigation_records,
+    run as run_deterministic_analysis,
+)
 from app.services.analysis.stages import normalize_investigation_status_filter
 from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
+from app.services.queue import enqueue_analysis_job, requeue_investigation, resolve_queue_mode
 from app.services.threat_intel import ThreatIntelProvider
 
 router = APIRouter(
@@ -63,11 +70,14 @@ def get_investigation_or_404(
 @limiter.limit(settings.RATE_LIMIT_UPLOAD)
 async def create_investigation(
     request: Request,
+    response: Response,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("investigations:create")),
 ):
-    """Upload a .eml file, parse it deterministically, store the artifact, and persist the investigation."""
+    """Upload a .eml file and either queue async worker analysis (202) or execute inline (200)."""
+    from app import main as app_main
+
     repo = TenantRepository(db, user.tenant_id)
     org = repo.require_active_organization()
 
@@ -89,21 +99,104 @@ async def create_investigation(
     if not contents:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
-    # 1. Parse before persistence so malformed uploads do not leave orphaned artifacts.
+    inv_id = str(uuid.uuid4())
+    ext_id = f"INV-{inv_id[:8].upper()}"
+    req_id = getattr(request.state, "request_id", None)
+    retain_raw = bool(settings.STORE_RAW_EMAIL and org.store_raw_email)
+
+    if resolve_queue_mode() == "redis":
+        staging_path: str = ""
+        file_path = ""
+        sha256 = hashlib.sha256(contents).hexdigest()
+        file_size = len(contents)
+        ephemeral_raw = False
+        try:
+            if retain_raw:
+                file_path, sha256, file_size = app_main.storage.store(
+                    file.filename, contents, tenant_id=user.tenant_id
+                )
+                staging_path = file_path
+            else:
+                staging_path = app_main.storage.store_ephemeral_staging(
+                    file.filename, contents, tenant_id=user.tenant_id
+                )
+                ephemeral_raw = True
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("artifact_storage_failed request_id=%s", req_id)
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to store the email artifact",
+                headers={"X-Request-ID": req_id} if req_id else None,
+            ) from exc
+
+        job_id = f"snt-job-{uuid.uuid4()}"
+        investigation, _artifact = create_queued_investigation_records(
+            db,
+            investigation_id=inv_id,
+            external_id=ext_id,
+            filename=file.filename,
+            file_path=file_path,
+            file_size=file_size,
+            sha256=sha256,
+            tenant_id=user.tenant_id,
+            job_id=job_id,
+            request_id=req_id,
+        )
+        db.commit()
+        try:
+            enqueue_analysis_job(
+                investigation_id=inv_id,
+                tenant_id=user.tenant_id,
+                staging_path=staging_path,
+                ephemeral_raw=ephemeral_raw,
+                run_enrichment=False,
+                force_rerun=False,
+                request_id=req_id,
+                job_id=job_id,
+            )
+        except Exception:
+            # Remove DB row + staged artifact on enqueue rejection (e.g. 429 queue full / 503 Redis down).
+            db.delete(investigation)
+            db.commit()
+            if staging_path:
+                app_main.storage.delete(staging_path)
+            raise
+
+        record_audit_log(
+            db,
+            tenant_id=user.tenant_id,
+            action="investigation.queued",
+            resource_type="investigation",
+            resource_id=investigation.id,
+            actor=user,
+            request=request,
+            details={
+                "external_id": investigation.external_id,
+                "job_id": job_id,
+                "artifact_sha256": sha256,
+                "store_raw_email": retain_raw,
+            },
+        )
+        db.commit()
+        db.refresh(investigation)
+        response.status_code = http_status.HTTP_202_ACCEPTED
+        return investigation
+
+    # Inline single-user / CLI / no-Redis path: parse before store so invalid uploads leave zero files.
     try:
         parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
     except Exception as exc:
-        logger.exception("email_parse_failed request_id=%s", request.state.request_id)
+        logger.exception("email_parse_failed request_id=%s", req_id)
         raise HTTPException(
             status_code=400,
             detail="Unable to parse the email artifact",
-            headers={"X-Request-ID": request.state.request_id},
+            headers={"X-Request-ID": req_id} if req_id else None,
         ) from exc
 
-    # 2. Safely store artifact (if enabled) and get SHA-256 + path
     try:
-        if settings.STORE_RAW_EMAIL and org.store_raw_email:
-            from app import main as app_main
+        if retain_raw:
             file_path, sha256, file_size = app_main.storage.store(
                 file.filename, contents, tenant_id=user.tenant_id
             )
@@ -114,16 +207,12 @@ async def create_investigation(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("artifact_storage_failed request_id=%s", request.state.request_id)
+        logger.exception("artifact_storage_failed request_id=%s", req_id)
         raise HTTPException(
             status_code=500,
             detail="Unable to store the email artifact",
-            headers={"X-Request-ID": request.state.request_id},
+            headers={"X-Request-ID": req_id} if req_id else None,
         ) from exc
-
-    # 3. Create database records with unique, unguessable identifiers
-    inv_id = str(uuid.uuid4())
-    ext_id = f"INV-{inv_id[:8].upper()}"
 
     investigation, _artifact = create_investigation_records(
         db,
@@ -137,6 +226,7 @@ async def create_investigation(
         sha256=sha256,
         parsed=parsed,
         tenant_id=user.tenant_id,
+        request_id=req_id,
     )
     _enrich_investigation_indicators(investigation)
     record_audit_log(
@@ -164,11 +254,18 @@ async def create_investigation(
 @limiter.limit(settings.RATE_LIMIT_EXPENSIVE)
 async def analyze_investigation(
     request: Request,
+    response: Response,
     investigation_id: str,
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("investigations:analyze")),
 ):
-    """Run (or rerun) deterministic analysis against the stored parsed artifact."""
+    """Run (or rerun) deterministic analysis via RQ queue (202) or inline (200)."""
+    req_id = getattr(request.state, "request_id", None)
+    if resolve_queue_mode() == "redis":
+        inv = requeue_investigation(db, investigation_id=investigation_id, actor=user, request_id=req_id)
+        response.status_code = http_status.HTTP_202_ACCEPTED
+        return inv
+
     investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
     if not investigation.artifacts:
         raise HTTPException(status_code=409, detail="No email artifact available")
@@ -184,12 +281,29 @@ async def analyze_investigation(
         db.refresh(investigation)
         return investigation
     except OSError as exc:
-        logger.exception("artifact_unavailable investigation_id=%s request_id=%s", investigation_id, request.state.request_id)
+        logger.exception("artifact_unavailable investigation_id=%s request_id=%s", investigation_id, req_id)
         raise HTTPException(
             status_code=503,
             detail="The stored email artifact is unavailable",
-            headers={"X-Request-ID": request.state.request_id},
+            headers={"X-Request-ID": req_id} if req_id else None,
         ) from exc
+
+
+@router.post("/{investigation_id}/requeue", response_model=InvestigationDetailResponse)
+@limiter.limit(settings.RATE_LIMIT_EXPENSIVE)
+async def requeue_investigation_endpoint(
+    request: Request,
+    response: Response,
+    investigation_id: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:analyze")),
+):
+    """Requeue a failed or completed investigation for background processing."""
+    req_id = getattr(request.state, "request_id", None)
+    inv = requeue_investigation(db, investigation_id=investigation_id, actor=user, request_id=req_id)
+    if resolve_queue_mode() == "redis":
+        response.status_code = http_status.HTTP_202_ACCEPTED
+    return inv
 
 
 @router.post("/{investigation_id}/ai-analysis", response_model=InvestigationDetailResponse)

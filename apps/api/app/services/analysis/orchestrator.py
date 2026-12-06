@@ -91,10 +91,33 @@ def run(
                  [w for r in results for w in r.warnings] + [e for r in results for e in r.errors],
                  brain_result=brain_result, tenant_id=tenant_id)
     return {"results": results, "evidence": all_evidence, "findings": all_findings,
-            "score": score, "timeline": timeline,
+            "score": score, "timeline": timeline, "stage_records": stage_records,
+            "brain_result": brain_result,
             "brain": brain_result.report if brain_result else {},
             "warnings": [w for r in results for w in r.warnings],
             "errors": [e for r in results for e in r.errors]}
+
+
+def persist_analysis_output(
+    db: Session,
+    investigation_id: str,
+    analysis_output: dict,
+    *,
+    tenant_id: str | None = None,
+) -> None:
+    """Persist output returned by orchestrator.run(..., db=None) into PostgreSQL/SQLite."""
+    _persist(
+        db,
+        investigation_id,
+        analysis_output["evidence"],
+        analysis_output["findings"],
+        analysis_output["timeline"],
+        analysis_output["score"],
+        analysis_output["stage_records"],
+        list(analysis_output.get("warnings", [])) + list(analysis_output.get("errors", [])),
+        brain_result=analysis_output.get("brain_result"),
+        tenant_id=tenant_id,
+    )
 
 
 def _persist(db: Session, investigation_id: str, evidence_items, findings, timeline, score,
@@ -156,6 +179,129 @@ def _persist(db: Session, investigation_id: str, evidence_items, findings, timel
     db.flush()
 
 
+def sync_parsed_artifact_children(
+    db: Session,
+    *,
+    investigation: Investigation,
+    artifact: EmailArtifact,
+    parsed: ParsedEmail,
+    tenant_id: str = DEFAULT_TENANT_ID,
+    replace_existing: bool = False,
+) -> None:
+    """Persist headers, attachments, indicators, auth results, and hops from ParsedEmail."""
+    investigation.subject = parsed.subject
+    investigation.sender = parsed.from_addr
+    artifact.plain_body = parsed.plain_body
+    artifact.html_body = parsed.html_body
+
+    if replace_existing:
+        db.query(DBHeader).filter(DBHeader.artifact_id == artifact.id).delete(synchronize_session=False)
+        db.query(DBAttachment).filter(DBAttachment.artifact_id == artifact.id).delete(synchronize_session=False)
+        db.query(DBIndicator).filter(DBIndicator.investigation_id == investigation.id).delete(synchronize_session=False)
+        db.query(DBAuthResult).filter(DBAuthResult.investigation_id == investigation.id).delete(synchronize_session=False)
+        db.query(DBHop).filter(DBHop.investigation_id == investigation.id).delete(synchronize_session=False)
+
+    db.add_all([
+        DBHeader(tenant_id=tenant_id, artifact_id=artifact.id, name=h.name[:200], value=h.value[:2000])
+        for h in parsed.headers[:settings.MAX_HEADER_COUNT]
+    ])
+    db.add_all([
+        DBAttachment(
+            tenant_id=tenant_id,
+            artifact_id=artifact.id,
+            filename=attachment.filename[:200],
+            mime_type=attachment.mime_type[:100],
+            size=attachment.size,
+            sha256=attachment.sha256,
+            extension=attachment.extension,
+            is_suspicious=attachment.is_suspicious,
+            magic_bytes=attachment.magic_bytes,
+        )
+        for attachment in parsed.attachments[:settings.MAX_ATTACHMENTS]
+    ])
+    db.add_all([
+        DBIndicator(
+            tenant_id=tenant_id,
+            investigation_id=investigation.id,
+            type=ind.type,
+            raw_value=ind.raw_value[:500],
+            normalized_value=ind.normalized_value[:500],
+            threat_verdict="unknown",
+            reputation_score=0.0,
+            is_private=ind.is_private,
+        )
+        for ind in parsed.indicators[:settings.MAX_INDICATORS]
+    ])
+    db.add_all([
+        DBAuthResult(
+            tenant_id=tenant_id,
+            investigation_id=investigation.id,
+            protocol=auth.protocol,
+            result=auth.result,
+            details=auth.details,
+        )
+        for auth in parsed.auth_results
+    ])
+    db.add_all([
+        DBHop(
+            tenant_id=tenant_id,
+            investigation_id=investigation.id,
+            hop_number=hop.hop_number,
+            from_host=hop.from_host,
+            by_host=hop.by_host,
+            ip_address=hop.ip_address,
+            timestamp=hop.timestamp,
+        )
+        for hop in parsed.hops[:50]
+    ])
+    db.flush()
+
+
+def create_queued_investigation_records(
+    db: Session,
+    *,
+    investigation_id: str,
+    external_id: str,
+    filename: str,
+    file_path: str,
+    file_size: int,
+    sha256: str,
+    tenant_id: str = DEFAULT_TENANT_ID,
+    job_id: str | None = None,
+    request_id: str | None = None,
+) -> tuple[Investigation, EmailArtifact]:
+    """Persist minimal Investigation + EmailArtifact in 'queued' state prior to async worker parsing."""
+    now = datetime.now(timezone.utc)
+    investigation = Investigation(
+        id=investigation_id,
+        tenant_id=tenant_id,
+        external_id=external_id,
+        status=InvestigationStatus.QUEUED.value,
+        verdict="inconclusive",
+        risk_score=0.0,
+        confidence=0.0,
+        score_version=settings.SCORE_VERSION,
+        max_attempts=max(1, int(settings.WORKER_MAX_RETRIES)),
+        job_id=job_id,
+        request_id=request_id,
+        queued_at=now,
+        summary="Queued for asynchronous analysis.",
+    )
+    db.add(investigation)
+    artifact = EmailArtifact(
+        tenant_id=tenant_id,
+        investigation_id=investigation_id,
+        filename=filename,
+        file_path=file_path,
+        file_size=file_size,
+        mime_type="message/rfc822",
+        sha256=sha256,
+    )
+    db.add(artifact)
+    db.flush()
+    return investigation, artifact
+
+
 def create_investigation_records(
     db: Session,
     *,
@@ -211,60 +357,14 @@ def create_investigation_records(
     db.add(artifact)
     db.flush()
 
-    db.add_all([
-        DBHeader(tenant_id=tenant_id, artifact_id=artifact.id, name=h.name[:200], value=h.value[:2000])
-        for h in parsed.headers[:settings.MAX_HEADER_COUNT]
-    ])
-    db.add_all([
-        DBAttachment(
-            tenant_id=tenant_id,
-            artifact_id=artifact.id,
-            filename=attachment.filename[:200],
-            mime_type=attachment.mime_type[:100],
-            size=attachment.size,
-            sha256=attachment.sha256,
-            extension=attachment.extension,
-            is_suspicious=attachment.is_suspicious,
-            magic_bytes=attachment.magic_bytes,
-        )
-        for attachment in parsed.attachments[:settings.MAX_ATTACHMENTS]
-    ])
-    db.add_all([
-        DBIndicator(
-            tenant_id=tenant_id,
-            investigation_id=investigation_id,
-            type=ind.type,
-            raw_value=ind.raw_value[:500],
-            normalized_value=ind.normalized_value[:500],
-            threat_verdict="unknown",
-            reputation_score=0.0,
-            is_private=ind.is_private,
-        )
-        for ind in parsed.indicators[:settings.MAX_INDICATORS]
-    ])
-    db.add_all([
-        DBAuthResult(
-            tenant_id=tenant_id,
-            investigation_id=investigation_id,
-            protocol=auth.protocol,
-            result=auth.result,
-            details=auth.details,
-        )
-        for auth in parsed.auth_results
-    ])
-    db.add_all([
-        DBHop(
-            tenant_id=tenant_id,
-            investigation_id=investigation_id,
-            hop_number=hop.hop_number,
-            from_host=hop.from_host,
-            by_host=hop.by_host,
-            ip_address=hop.ip_address,
-            timestamp=hop.timestamp,
-        )
-        for hop in parsed.hops[:50]
-    ])
-
+    sync_parsed_artifact_children(
+        db,
+        investigation=investigation,
+        artifact=artifact,
+        parsed=parsed,
+        tenant_id=tenant_id,
+        replace_existing=False,
+    )
     run(parsed, investigation_id=investigation_id, db=db, tenant_id=tenant_id)
 
     return investigation, artifact

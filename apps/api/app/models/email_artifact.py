@@ -34,8 +34,8 @@ class EmailArtifact(Base):
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     mime_type: Mapped[str] = mapped_column(String(128), default="message/rfc822")
     sha256: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
-    plain_body: Mapped[str] = mapped_column(Text, nullable=True)
-    html_body: Mapped[str] = mapped_column(Text, nullable=True)
+    plain_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    html_body: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
