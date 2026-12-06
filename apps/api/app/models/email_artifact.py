@@ -2,10 +2,15 @@
 
 import uuid
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 from sqlalchemy import String, Integer, Float, DateTime, Text, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.models.tenant import DEFAULT_TENANT_ID
+
+if TYPE_CHECKING:
+    from app.models.investigation import Investigation
 
 
 class EmailArtifact(Base):
@@ -14,6 +19,13 @@ class EmailArtifact(Base):
     __tablename__ = "email_artifacts"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     investigation_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("investigations.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -41,6 +53,13 @@ class EmailHeader(Base):
     __tablename__ = "email_headers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     artifact_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("email_artifacts.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -54,6 +73,13 @@ class Indicator(Base):
     __tablename__ = "indicators"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     investigation_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("investigations.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -71,6 +97,13 @@ class AuthenticationResult(Base):
     __tablename__ = "authentication_results"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     investigation_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("investigations.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -85,6 +118,13 @@ class ReceivedHop(Base):
     __tablename__ = "received_hops"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     investigation_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("investigations.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -101,6 +141,13 @@ class ArtifactAttachment(Base):
     __tablename__ = "artifact_attachments"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     artifact_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("email_artifacts.id", ondelete="CASCADE"), nullable=False, index=True
     )

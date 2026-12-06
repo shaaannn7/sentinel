@@ -207,12 +207,11 @@ def _handle_new_file(
 
 def _analyse_file(path: Path):
     """Run deterministic analysis and advisory brain enrichment on an .eml file."""
-    import time as _time
     from app.core.config import settings
     from app.services.email_parser.parser import parse_email
     from app.services.analysis.orchestrator import run as run_deterministic_analysis
 
-    t0 = _time.perf_counter()
+    t0 = time.perf_counter()
     raw = path.read_bytes()
     parsed = parse_email(raw, max_mime_depth=settings.MAX_MIME_DEPTH)
     output = run_deterministic_analysis(parsed)
@@ -221,7 +220,7 @@ def _analyse_file(path: Path):
     explanation = brain.get("explanation") or (
         f"Deterministic {score.verdict} ({score.score:.0f}/100, {len(output['findings'])} finding(s))."
     )
-    elapsed = int((_time.perf_counter() - t0) * 1000)
+    elapsed = int((time.perf_counter() - t0) * 1000)
     return score.verdict, int(score.score), score.confidence, explanation, elapsed
 
 

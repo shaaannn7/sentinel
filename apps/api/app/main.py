@@ -22,6 +22,7 @@ from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.logging import reset_request_id, set_request_id, setup_logging
 from app.db.base import Base
 from app.db.session import engine
+from app.db.tenant import ensure_default_organization
 from app.models.api_key import ApiKeyRecord
 from app.services.artifact_storage import LocalArtifactStorage
 
@@ -56,6 +57,8 @@ async def lifespan(_app: FastAPI):
     db_has_active_keys = False
     try:
         with Session(bind=engine) as db:
+            ensure_default_organization(db)
+            db.commit()
             db_has_active_keys = (
                 db.query(ApiKeyRecord)
                 .filter(ApiKeyRecord.is_active.is_(True), ApiKeyRecord.revoked_at.is_(None))

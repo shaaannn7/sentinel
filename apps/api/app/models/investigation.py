@@ -2,10 +2,11 @@
 
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Float, DateTime, Text, JSON
+from sqlalchemy import String, Float, DateTime, Text, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.models.tenant import DEFAULT_TENANT_ID
 
 
 class Investigation(Base):
@@ -14,6 +15,13 @@ class Investigation(Base):
     __tablename__ = "investigations"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        default=DEFAULT_TENANT_ID,
+        nullable=False,
+        index=True,
+    )
     external_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="pending", index=True, nullable=False)
     subject: Mapped[str] = mapped_column(String(512), nullable=True)

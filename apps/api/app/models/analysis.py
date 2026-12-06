@@ -5,11 +5,15 @@ from datetime import datetime, timezone
 from sqlalchemy import String, Integer, Float, DateTime, Text, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
+from app.models.tenant import DEFAULT_TENANT_ID
 
 
 class Evidence(Base):
     __tablename__ = "evidence"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"), default=DEFAULT_TENANT_ID, nullable=False, index=True
+    )
     investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
     source: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -22,6 +26,9 @@ class Evidence(Base):
 class Finding(Base):
     __tablename__ = "findings"
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: f"FND-{uuid.uuid4().hex[:12].upper()}")
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"), default=DEFAULT_TENANT_ID, nullable=False, index=True
+    )
     investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     severity: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
     category: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
@@ -37,6 +44,9 @@ class Finding(Base):
 class TimelineEvent(Base):
     __tablename__ = "timeline_events"
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: f"TML-{uuid.uuid4().hex[:12].upper()}")
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"), default=DEFAULT_TENANT_ID, nullable=False, index=True
+    )
     investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -49,6 +59,9 @@ class TimelineEvent(Base):
 class AnalysisStage(Base):
     __tablename__ = "analysis_stages"
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("organizations.id", ondelete="CASCADE"), default=DEFAULT_TENANT_ID, nullable=False, index=True
+    )
     investigation_id: Mapped[str] = mapped_column(String(36), ForeignKey("investigations.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)

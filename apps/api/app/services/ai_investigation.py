@@ -122,6 +122,7 @@ def run_agent(
 
     if not provider.available:
         audit = AIAudit(
+            tenant_id=investigation.tenant_id,
             investigation_id=investigation.id,
             agent=agent,
             model=settings.LLM_MODEL,
@@ -141,6 +142,7 @@ def run_agent(
             parsed = _parse_response(raw, model)
             _validate_evidence_references(parsed, set(evidence_ids))
             audit = AIAudit(
+                tenant_id=investigation.tenant_id,
                 investigation_id=investigation.id,
                 agent=agent,
                 model=settings.LLM_MODEL,
@@ -157,6 +159,7 @@ def run_agent(
             error = str(exc)
 
     audit = AIAudit(
+        tenant_id=investigation.tenant_id,
         investigation_id=investigation.id,
         agent=agent,
         model=settings.LLM_MODEL,

@@ -3,8 +3,18 @@
 from datetime import datetime, timezone
 import logging
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.models.analysis import AnalysisStage, Evidence, Finding, TimelineEvent
+from app.models.email_artifact import (
+    ArtifactAttachment as DBAttachment,
+    AuthenticationResult as DBAuthResult,
+    EmailArtifact,
+    EmailHeader as DBHeader,
+    Indicator as DBIndicator,
+    ReceivedHop as DBHop,
+)
 from app.models.investigation import Investigation
+from app.models.tenant import DEFAULT_TENANT_ID
 from app.services.email_parser.models import ParsedEmail
 from app.services.analysis.models import AnalyzerResult
 from app.services.analysis.evidence import unique_evidence
@@ -33,7 +43,12 @@ class AnalysisOrchestrator:
         return run(parsed, investigation_id=investigation_id, db=self.db)
 
 
-def run(parsed: ParsedEmail, investigation_id: str | None = None, db: Session | None = None) -> dict:
+def run(
+    parsed: ParsedEmail,
+    investigation_id: str | None = None,
+    db: Session | None = None,
+    tenant_id: str | None = None,
+) -> dict:
     """Analyze one already-parsed email. Parsing is intentionally performed once by the caller."""
     functions = (auth_analyze, header_analyze, url_analyze, domain_analyze, ip_analyze, attachment_analyze, content_analyze)
     results: list[AnalyzerResult] = []
@@ -73,7 +88,7 @@ def run(parsed: ParsedEmail, investigation_id: str | None = None, db: Session | 
     if db and investigation_id:
         _persist(db, investigation_id, all_evidence, all_findings, timeline, score, stage_records,
                  [w for r in results for w in r.warnings] + [e for r in results for e in r.errors],
-                 brain_result=brain_result)
+                 brain_result=brain_result, tenant_id=tenant_id)
     return {"results": results, "evidence": all_evidence, "findings": all_findings,
             "score": score, "timeline": timeline,
             "brain": brain_result.report if brain_result else {},
@@ -82,37 +97,38 @@ def run(parsed: ParsedEmail, investigation_id: str | None = None, db: Session | 
 
 
 def _persist(db: Session, investigation_id: str, evidence_items, findings, timeline, score,
-             stage_records, warnings: list[str], brain_result=None) -> None:
+             stage_records, warnings: list[str], brain_result=None, tenant_id: str | None = None) -> None:
     # Reruns replace deterministic output, preserving the artifact itself.
+    investigation = db.get(Investigation, investigation_id)
+    effective_tenant_id = tenant_id or (investigation.tenant_id if investigation else DEFAULT_TENANT_ID)
     db.query(Evidence).filter(Evidence.investigation_id == investigation_id).delete(synchronize_session=False)
     db.query(Finding).filter(Finding.investigation_id == investigation_id).delete(synchronize_session=False)
     db.query(TimelineEvent).filter(TimelineEvent.investigation_id == investigation_id).delete(synchronize_session=False)
     db.query(AnalysisStage).filter(AnalysisStage.investigation_id == investigation_id).delete(synchronize_session=False)
     for stage, result, started, completed in stage_records:
-        db.add(AnalysisStage(investigation_id=investigation_id, stage=stage,
+        db.add(AnalysisStage(tenant_id=effective_tenant_id, investigation_id=investigation_id, stage=stage,
                               status="COMPLETED" if result.success else "FAILED",
                               error="; ".join(result.errors) if result.errors else None,
                               started_at=started, completed_at=completed))
     now = datetime.now(timezone.utc)
-    db.add(AnalysisStage(investigation_id=investigation_id, stage="SCORING", status="COMPLETED",
+    db.add(AnalysisStage(tenant_id=effective_tenant_id, investigation_id=investigation_id, stage="SCORING", status="COMPLETED",
                          started_at=now, completed_at=now))
-    db.add(AnalysisStage(investigation_id=investigation_id, stage="TIMELINE", status="COMPLETED",
+    db.add(AnalysisStage(tenant_id=effective_tenant_id, investigation_id=investigation_id, stage="TIMELINE", status="COMPLETED",
                          started_at=now, completed_at=now))
     for item in evidence_items:
-        db.add(Evidence(id=item.id, investigation_id=investigation_id, type=item.type, source=item.source,
+        db.add(Evidence(id=item.id, tenant_id=effective_tenant_id, investigation_id=investigation_id, type=item.type, source=item.source,
                         value=item.value, description=item.description, metadata_json=item.metadata))
     evidence_ids = {item.id for item in evidence_items}
     for draft in findings:
         refs = [item.id for item in draft.evidence if item.id in evidence_ids]
         if not refs:  # hard invariant: no evidence-free findings
             continue
-        db.add(Finding(investigation_id=investigation_id, severity=draft.severity, category=draft.category,
+        db.add(Finding(tenant_id=effective_tenant_id, investigation_id=investigation_id, severity=draft.severity, category=draft.category,
                        title=draft.title, description=draft.description, confidence=draft.confidence,
                        evidence_refs=refs, source=draft.source, points=draft.points))
     for item in timeline:
-        db.add(TimelineEvent(investigation_id=investigation_id, timestamp=item.timestamp, event_type=item.event_type,
+        db.add(TimelineEvent(tenant_id=effective_tenant_id, investigation_id=investigation_id, timestamp=item.timestamp, event_type=item.event_type,
                              title=item.title, description=item.description, source=item.source, time_kind=item.time_kind))
-    investigation = db.get(Investigation, investigation_id)
     if investigation:
         investigation.status = "completed"
         # Deterministic scoring is the authoritative source of truth.
@@ -135,3 +151,112 @@ def _persist(db: Session, investigation_id: str, evidence_items, findings, timel
         investigation.score_version = getattr(score, "score_version", "2026.10")
         investigation.analysis_warnings = warnings
     db.flush()
+
+
+def create_investigation_records(
+    db: Session,
+    *,
+    investigation_id: str,
+    external_id: str,
+    subject: str | None,
+    sender: str | None,
+    filename: str,
+    file_path: str,
+    file_size: int,
+    sha256: str,
+    parsed: ParsedEmail,
+    tenant_id: str = DEFAULT_TENANT_ID,
+) -> tuple[Investigation, EmailArtifact]:
+    """Create Investigation, EmailArtifact, and all related child records from a ParsedEmail.
+
+    Shared by the FastAPI route and the CLI so both persist parsed email
+    artifacts identically. The caller owns db.commit()/db.refresh().
+
+    Returns (investigation, artifact).
+    """
+    investigation = Investigation(
+        id=investigation_id,
+        tenant_id=tenant_id,
+        external_id=external_id,
+        status="EXTRACTING",
+        subject=subject,
+        sender=sender,
+        verdict="inconclusive",
+        risk_score=0.0,
+        confidence=0.0,
+        score_version=settings.SCORE_VERSION,
+        summary="Deterministic analysis queued.",
+    )
+    db.add(investigation)
+
+    artifact = EmailArtifact(
+        tenant_id=tenant_id,
+        investigation_id=investigation_id,
+        filename=filename,
+        file_path=file_path,
+        file_size=file_size,
+        mime_type="message/rfc822",
+        sha256=sha256,
+        plain_body=parsed.plain_body,
+        html_body=parsed.html_body,
+    )
+    db.add(artifact)
+    db.flush()
+
+    db.add_all([
+        DBHeader(tenant_id=tenant_id, artifact_id=artifact.id, name=h.name[:200], value=h.value[:2000])
+        for h in parsed.headers[:settings.MAX_HEADER_COUNT]
+    ])
+    db.add_all([
+        DBAttachment(
+            tenant_id=tenant_id,
+            artifact_id=artifact.id,
+            filename=attachment.filename[:200],
+            mime_type=attachment.mime_type[:100],
+            size=attachment.size,
+            sha256=attachment.sha256,
+            extension=attachment.extension,
+            is_suspicious=attachment.is_suspicious,
+            magic_bytes=attachment.magic_bytes,
+        )
+        for attachment in parsed.attachments[:settings.MAX_ATTACHMENTS]
+    ])
+    db.add_all([
+        DBIndicator(
+            tenant_id=tenant_id,
+            investigation_id=investigation_id,
+            type=ind.type,
+            raw_value=ind.raw_value[:500],
+            normalized_value=ind.normalized_value[:500],
+            threat_verdict="unknown",
+            reputation_score=0.0,
+            is_private=ind.is_private,
+        )
+        for ind in parsed.indicators[:settings.MAX_INDICATORS]
+    ])
+    db.add_all([
+        DBAuthResult(
+            tenant_id=tenant_id,
+            investigation_id=investigation_id,
+            protocol=auth.protocol,
+            result=auth.result,
+            details=auth.details,
+        )
+        for auth in parsed.auth_results
+    ])
+    db.add_all([
+        DBHop(
+            tenant_id=tenant_id,
+            investigation_id=investigation_id,
+            hop_number=hop.hop_number,
+            from_host=hop.from_host,
+            by_host=hop.by_host,
+            ip_address=hop.ip_address,
+            timestamp=hop.timestamp,
+        )
+        for hop in parsed.hops[:50]
+    ])
+
+    run(parsed, investigation_id=investigation_id, db=db, tenant_id=tenant_id)
+
+    return investigation, artifact

@@ -19,7 +19,7 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
     observed: dict[str, dict] = {protocol: {"result": "NOT_OBSERVED"} for protocol in ("SPF", "DKIM", "DMARC")}
     for auth in parsed.auth_results:
         protocol = auth.protocol.upper()
-        state = auth.result.upper().replace("SOFTFAIL", "SOFTFAIL")
+        state = auth.result.upper()
         if protocol not in {"SPF", "DKIM", "DMARC"}:
             continue
         state = state if state in VALID else "UNKNOWN"

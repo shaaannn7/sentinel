@@ -29,22 +29,71 @@ if not is_sqlite:
 engine = create_engine(settings.DATABASE_URL, **engine_options)
 
 
+def ensure_local_schema_for_engine(target_engine) -> None:
+    """Apply safe local SQLite forward-compatibility upgrades for standalone CLI runs."""
+    if not str(target_engine.url).startswith("sqlite"):
+        return
+
+    from app.db.tenant import TENANT_OWNED_TABLES
+    from app.models.tenant import DEFAULT_TENANT_ID, DEFAULT_TENANT_NAME, DEFAULT_TENANT_SLUG
+
+    inspector = inspect(target_engine)
+    existing_tables = set(inspector.get_table_names())
+    if not existing_tables:
+        return
+
+    if "organizations" not in existing_tables:
+        from app.db.base import Base as AllBase  # noqa: F401
+        AllBase.metadata.create_all(bind=target_engine)
+        inspector = inspect(target_engine)
+        existing_tables = set(inspector.get_table_names())
+
+    with target_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT OR IGNORE INTO organizations "
+                "(id, slug, name, store_raw_email, is_active, created_at, updated_at) "
+                "VALUES (:id, :slug, :name, 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ),
+            {
+                "id": DEFAULT_TENANT_ID,
+                "slug": DEFAULT_TENANT_SLUG,
+                "name": DEFAULT_TENANT_NAME,
+            },
+        )
+        if "investigations" in existing_tables:
+            inv_cols = {c["name"] for c in inspector.get_columns("investigations")}
+            if "score_version" not in inv_cols:
+                connection.execute(
+                    text(
+                        "ALTER TABLE investigations "
+                        "ADD COLUMN score_version VARCHAR(32) NOT NULL DEFAULT '2026.10'"
+                    )
+                )
+        for table in TENANT_OWNED_TABLES:
+            if table not in existing_tables:
+                continue
+            cols = {c["name"] for c in inspector.get_columns(table)}
+            if "tenant_id" not in cols:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {table} "
+                        f"ADD COLUMN tenant_id VARCHAR(36) NOT NULL DEFAULT '{DEFAULT_TENANT_ID}'"
+                    )
+                )
+        if "api_keys" in existing_tables:
+            key_cols = {c["name"] for c in inspector.get_columns("api_keys")}
+            if "created_by_user_id" not in key_cols:
+                connection.execute(
+                    text("ALTER TABLE api_keys ADD COLUMN created_by_user_id VARCHAR(36)")
+                )
+
+
 def ensure_local_schema() -> None:
     """Apply tiny forward-compatible fixes for the standalone SQLite tool."""
     if not is_sqlite:
         return
-    inspector = inspect(engine)
-    if "investigations" not in inspector.get_table_names():
-        return
-    columns = {column["name"] for column in inspector.get_columns("investigations")}
-    if "score_version" not in columns:
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "ALTER TABLE investigations "
-                    "ADD COLUMN score_version VARCHAR(32) NOT NULL DEFAULT '2026.10'"
-                )
-            )
+    ensure_local_schema_for_engine(engine)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

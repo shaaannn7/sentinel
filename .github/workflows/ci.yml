@@ -34,11 +34,11 @@ jobs:
 
       - name: Ruff Lint & Security Checks
         run: |
-          ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py app/tests/test_auth_and_secrets.py app/tests/test_core_pipeline_fixes.py app/tests/test_observability_errors_ratelimit.py app/tests/test_ml_integrity.py app/tests/test_hostile_inputs.py app/tests/test_watch_cli.py
+          ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/api/routes/auth.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/tests/test_auth_and_secrets.py app/tests/test_core_pipeline_fixes.py app/tests/test_observability_errors_ratelimit.py app/tests/test_ml_integrity.py app/tests/test_hostile_inputs.py app/tests/test_watch_cli.py app/tests/test_multitenancy_migrations.py
 
       - name: Mypy Type Check (Hardened Modules)
         run: |
-          mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+          mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/api/routes/auth.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py
 
       - name: Run Pytest & Coverage Suite
         run: |

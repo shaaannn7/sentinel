@@ -27,22 +27,15 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.db.session import get_db
 from app.models.ai_audit import AIAudit
-from app.models.email_artifact import (
-    ArtifactAttachment as DBAttachment,
-    AuthenticationResult as DBAuthResult,
-    EmailArtifact,
-    EmailHeader as DBHeader,
-    Indicator as DBIndicator,
-    ReceivedHop as DBHop,
-)
 from app.models.investigation import Investigation
+from app.models.tenant import DEFAULT_TENANT_ID
 from app.schemas.investigation import (
     AIAuditSchema,
     InvestigationDetailResponse,
     InvestigationListResponse,
 )
 from app.services.ai_investigation import run_investigation_ai
-from app.services.analysis.orchestrator import run as run_deterministic_analysis
+from app.services.analysis.orchestrator import create_investigation_records, run as run_deterministic_analysis
 from app.services.email_parser import parse_email
 from app.services.threat_intel import ThreatIntelProvider
 
@@ -105,7 +98,9 @@ async def create_investigation(
     try:
         if settings.STORE_RAW_EMAIL:
             from app import main as app_main
-            file_path, sha256, file_size = app_main.storage.store(file.filename, contents)
+            file_path, sha256, file_size = app_main.storage.store(
+                file.filename, contents, tenant_id=DEFAULT_TENANT_ID
+            )
         else:
             file_path = ""
             sha256 = hashlib.sha256(contents).hexdigest()
@@ -124,83 +119,19 @@ async def create_investigation(
     inv_id = str(uuid.uuid4())
     ext_id = f"INV-{inv_id[:8].upper()}"
 
-    investigation = Investigation(
-        id=inv_id,
+    investigation, _artifact = create_investigation_records(
+        db,
+        investigation_id=inv_id,
         external_id=ext_id,
-        status="EXTRACTING",
         subject=parsed.subject,
         sender=parsed.from_addr,
-        verdict="inconclusive",
-        risk_score=0.0,
-        confidence=0.0,
-        score_version=settings.SCORE_VERSION,
-        summary="Deterministic analysis queued.",
-    )
-    db.add(investigation)
-
-    artifact = EmailArtifact(
-        investigation_id=inv_id,
         filename=file.filename,
         file_path=file_path,
         file_size=file_size,
-        mime_type="message/rfc822",
         sha256=sha256,
-        plain_body=parsed.plain_body,
-        html_body=parsed.html_body,
+        parsed=parsed,
+        tenant_id=DEFAULT_TENANT_ID,
     )
-    db.add(artifact)
-    db.flush()
-
-    # Bounded headers (cap at MAX_HEADER_COUNT)
-    for h in parsed.headers[:settings.MAX_HEADER_COUNT]:
-        db.add(DBHeader(artifact_id=artifact.id, name=h.name[:200], value=h.value[:2000]))
-
-    # Bounded attachments (cap at MAX_ATTACHMENTS)
-    for attachment in parsed.attachments[:settings.MAX_ATTACHMENTS]:
-        db.add(DBAttachment(
-            artifact_id=artifact.id,
-            filename=attachment.filename[:200],
-            mime_type=attachment.mime_type[:100],
-            size=attachment.size,
-            sha256=attachment.sha256,
-            extension=attachment.extension,
-            is_suspicious=attachment.is_suspicious,
-            magic_bytes=attachment.magic_bytes,
-        ))
-
-    # Bounded indicators (cap at MAX_INDICATORS)
-    for ind in parsed.indicators[:settings.MAX_INDICATORS]:
-        db.add(DBIndicator(
-            investigation_id=inv_id,
-            type=ind.type,
-            raw_value=ind.raw_value[:500],
-            normalized_value=ind.normalized_value[:500],
-            threat_verdict="unknown",
-            reputation_score=0.0,
-            is_private=ind.is_private,
-        ))
-
-    # Auth results
-    for auth in parsed.auth_results:
-        db.add(DBAuthResult(
-            investigation_id=inv_id,
-            protocol=auth.protocol,
-            result=auth.result,
-            details=auth.details,
-        ))
-
-    # Hops (cap at 50)
-    for hop in parsed.hops[:50]:
-        db.add(DBHop(
-            investigation_id=inv_id,
-            hop_number=hop.hop_number,
-            from_host=hop.from_host,
-            by_host=hop.by_host,
-            ip_address=hop.ip_address,
-            timestamp=hop.timestamp,
-        ))
-
-    run_deterministic_analysis(parsed, investigation_id=inv_id, db=db)
     _enrich_investigation_indicators(investigation)
     db.commit()
     db.refresh(investigation)
