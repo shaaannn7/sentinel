@@ -1,12 +1,25 @@
 """SQLAlchemy model for Investigation."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Float, DateTime, Text, ForeignKey, JSON
+from typing import TYPE_CHECKING
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 from app.models.tenant import DEFAULT_TENANT_ID
+
+if TYPE_CHECKING:
+    from app.models.ai_audit import AIAudit
+    from app.models.analysis import AnalysisStage, Evidence, Finding, TimelineEvent
+    from app.models.email_artifact import (
+        AuthenticationResult,
+        EmailArtifact,
+        Indicator,
+        ReceivedHop,
+    )
 
 
 class Investigation(Base):
@@ -34,6 +47,16 @@ class Investigation(Base):
     score_breakdown: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     score_version: Mapped[str] = mapped_column(String(32), default="2026.10", nullable=False)
     analysis_warnings: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    job_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    error_class: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dlq_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )

@@ -145,6 +145,16 @@ class InvestigationResponse(BaseModel):
     score_breakdown: dict[str, float] = {}
     score_version: str = "2026.10"
     analysis_warnings: list[str] = []
+    job_id: Optional[str] = None
+    attempt_count: int = 0
+    max_attempts: int = 3
+    error_class: Optional[str] = None
+    error_message: Optional[str] = None
+    request_id: Optional[str] = None
+    queued_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    dlq_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 

@@ -70,6 +70,22 @@ def ensure_local_schema_for_engine(target_engine) -> None:
                         "ADD COLUMN score_version VARCHAR(32) NOT NULL DEFAULT '2026.10'"
                     )
                 )
+            for col_name, col_ddl in (
+                ("job_id", "VARCHAR(128)"),
+                ("attempt_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+                ("error_class", "VARCHAR(128)"),
+                ("error_message", "VARCHAR(256)"),
+                ("request_id", "VARCHAR(64)"),
+                ("queued_at", "DATETIME"),
+                ("started_at", "DATETIME"),
+                ("completed_at", "DATETIME"),
+                ("dlq_at", "DATETIME"),
+            ):
+                if col_name not in inv_cols:
+                    connection.execute(
+                        text(f"ALTER TABLE investigations ADD COLUMN {col_name} {col_ddl}")
+                    )
         for table in TENANT_OWNED_TABLES:
             if table not in existing_tables:
                 continue

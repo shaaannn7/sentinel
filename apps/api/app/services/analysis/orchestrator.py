@@ -18,6 +18,7 @@ from app.models.tenant import DEFAULT_TENANT_ID
 from app.services.email_parser.models import ParsedEmail
 from app.services.analysis.models import AnalyzerResult
 from app.services.analysis.evidence import unique_evidence
+from app.services.analysis.stages import InvestigationStatus
 from app.services.analyzers.authentication import analyze as auth_analyze
 from app.services.analyzers.headers import analyze as header_analyze
 from app.services.analyzers.urls import analyze as url_analyze
@@ -130,7 +131,9 @@ def _persist(db: Session, investigation_id: str, evidence_items, findings, timel
         db.add(TimelineEvent(tenant_id=effective_tenant_id, investigation_id=investigation_id, timestamp=item.timestamp, event_type=item.event_type,
                              title=item.title, description=item.description, source=item.source, time_kind=item.time_kind))
     if investigation:
-        investigation.status = "completed"
+        investigation.status = InvestigationStatus.COMPLETED.value
+        if investigation.completed_at is None:
+            investigation.completed_at = now
         # Deterministic scoring is the authoritative source of truth.
         investigation.verdict = score.verdict.lower()
         investigation.risk_score = score.score
@@ -166,6 +169,9 @@ def create_investigation_records(
     sha256: str,
     parsed: ParsedEmail,
     tenant_id: str = DEFAULT_TENANT_ID,
+    initial_status: str = "EXTRACTING",
+    request_id: str | None = None,
+    queued_at: datetime | None = None,
 ) -> tuple[Investigation, EmailArtifact]:
     """Create Investigation, EmailArtifact, and all related child records from a ParsedEmail.
 
@@ -178,13 +184,15 @@ def create_investigation_records(
         id=investigation_id,
         tenant_id=tenant_id,
         external_id=external_id,
-        status="EXTRACTING",
+        status=initial_status,
         subject=subject,
         sender=sender,
         verdict="inconclusive",
         risk_score=0.0,
         confidence=0.0,
         score_version=settings.SCORE_VERSION,
+        request_id=request_id,
+        queued_at=queued_at,
         summary="Deterministic analysis queued.",
     )
     db.add(investigation)

@@ -37,6 +37,7 @@ from app.schemas.investigation import (
 )
 from app.services.ai_investigation import run_investigation_ai
 from app.services.analysis.orchestrator import create_investigation_records, run as run_deterministic_analysis
+from app.services.analysis.stages import normalize_investigation_status_filter
 from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
@@ -275,7 +276,7 @@ async def list_investigations(
     if verdict:
         query = query.filter(Investigation.verdict == verdict.lower())
     if status:
-        query = query.filter(Investigation.status == status.lower())
+        query = query.filter(Investigation.status == normalize_investigation_status_filter(status))
     total = query.count()
     items = query.order_by(Investigation.created_at.desc(), Investigation.id.asc()).offset(skip).limit(limit).all()
     return {"total": total, "items": items}
