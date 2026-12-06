@@ -16,6 +16,7 @@ from app.services.connectors.secrets import unseal_outbound_credentials
 from app.services.outbound.chat import deliver_chat_notification
 from app.services.outbound.http_client import HttpDeliveryResult
 from app.services.outbound.rules import build_routing_context, matches_routing_rules
+from app.services.outbound.ticketing import deliver_ticket
 from app.services.outbound.webhooks import deliver_webhook
 
 
@@ -35,6 +36,27 @@ def _record_delivery_health(
         integration.last_error = error_summary
 
 
+def _find_existing_ticket_reference(
+    db: Session,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    investigation_id: str,
+) -> str | None:
+    row = (
+        TenantRepository(db, tenant_id)
+        .query_delivery_logs()
+        .filter(
+            OutboundDeliveryLog.integration_id == integration_id,
+            OutboundDeliveryLog.investigation_id == investigation_id,
+            OutboundDeliveryLog.external_reference.isnot(None),
+        )
+        .order_by(OutboundDeliveryLog.created_at.desc())
+        .first()
+    )
+    return row.external_reference if row is not None else None
+
+
 def dispatch_for_integration(
     db: Session,
     *,
@@ -48,6 +70,13 @@ def dispatch_for_integration(
     creds = unseal_outbound_credentials(db, integration)
     body_bytes = b""
     external_reference: str | None = None
+    if link_investigation and integration.integration_type in {"jira", "servicenow"}:
+        external_reference = _find_existing_ticket_reference(
+            db,
+            tenant_id=integration.tenant_id,
+            integration_id=integration.id,
+            investigation_id=inv.id,
+        )
 
     try:
         if integration.integration_type in {"slack", "teams"}:
@@ -59,6 +88,13 @@ def dispatch_for_integration(
                 inv,
                 event_type=event_type,
                 delivery_id=delivery_id,
+            )
+        elif integration.integration_type in {"jira", "servicenow"}:
+            result, body_bytes, external_reference = deliver_ticket(
+                integration,
+                creds,
+                inv,
+                existing_reference=external_reference,
             )
         else:
             result = HttpDeliveryResult(
