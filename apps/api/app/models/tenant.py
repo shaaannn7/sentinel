@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, event
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -123,3 +123,9 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True
     )
+
+
+@event.listens_for(AuditLog, "before_update")
+def _prevent_audit_log_update(mapper: object, connection: object, target: object) -> None:
+    """Enforce append-only immutability on AuditLog ORM instances."""
+    raise ValueError("AuditLog records are append-only and cannot be updated")

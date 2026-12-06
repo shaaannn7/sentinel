@@ -24,6 +24,7 @@ from app.core.limiter import limiter
 from app.core.permissions import require_permission
 from app.brain.orchestrator import Brain
 from app.brain.explainer import explain
+from app.services.audit import record_audit_log
 from app.services.email_parser.parser import parse_email
 from app.api.routes.investigations import get_investigation_or_404
 
@@ -166,12 +167,24 @@ def explain_investigation(
 def trigger_retrain(
     request: Request,
     background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("brain:retrain")),
 ) -> Dict[str, Any]:
     """Trigger background model retraining on real + synthetic data."""
     from app.core.logging import reset_request_id, set_request_id
 
     req_id = getattr(request.state, "request_id", None)
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="brain.retrain.queued",
+        resource_type="brain_model",
+        resource_id="ensemble",
+        actor=user,
+        request=request,
+        details={"triggered_by": user.role},
+    )
+    db.commit()
 
     def _do_retrain():
         token = set_request_id(req_id)

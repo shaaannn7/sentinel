@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.auth import ROLE_LEVELS, AuthUser
@@ -16,6 +16,7 @@ from app.schemas.auth import (
     UserRoleUpdateRequest,
     UserSummary,
 )
+from app.services.audit import record_audit_log
 from app.services.identity import hash_password
 
 router = APIRouter(
@@ -69,6 +70,7 @@ def list_tenant_users(
 
 @router.post("", response_model=UserSummary, status_code=status.HTTP_201_CREATED)
 def create_or_add_tenant_user(
+    request: Request,
     payload: UserCreateRequest,
     db: Session = Depends(get_db),
     actor: AuthUser = Depends(require_permission("users:manage")),
@@ -113,6 +115,16 @@ def create_or_add_tenant_user(
         role=payload.role,
     )
     db.add(membership)
+    record_audit_log(
+        db,
+        tenant_id=actor.tenant_id,
+        action="user.created",
+        resource_type="user",
+        resource_id=user.id,
+        actor=actor,
+        request=request,
+        details={"role": membership.role},
+    )
     db.commit()
     db.refresh(user)
     db.refresh(membership)
@@ -121,6 +133,7 @@ def create_or_add_tenant_user(
 
 @router.patch("/{user_id}/role", response_model=UserSummary)
 def update_tenant_user_role(
+    request: Request,
     user_id: str,
     payload: UserRoleUpdateRequest,
     db: Session = Depends(get_db),
@@ -156,7 +169,18 @@ def update_tenant_user_role(
                 detail="Cannot demote the sole owner of an organization",
             )
 
+    previous_role = membership.role
     membership.role = payload.role
+    record_audit_log(
+        db,
+        tenant_id=actor.tenant_id,
+        action="user.role_updated",
+        resource_type="user",
+        resource_id=user.id,
+        actor=actor,
+        request=request,
+        details={"previous_role": previous_role, "new_role": payload.role},
+    )
     db.commit()
     db.refresh(membership)
     return _to_user_summary(user, membership)
@@ -164,6 +188,7 @@ def update_tenant_user_role(
 
 @router.delete("/{user_id}")
 def remove_tenant_user(
+    request: Request,
     user_id: str,
     db: Session = Depends(get_db),
     actor: AuthUser = Depends(require_permission("users:manage")),
@@ -193,6 +218,17 @@ def remove_tenant_user(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot remove the sole owner of an organization",
             )
+    previous_role = membership.role
     db.delete(membership)
+    record_audit_log(
+        db,
+        tenant_id=actor.tenant_id,
+        action="user.removed",
+        resource_type="user",
+        resource_id=user_id,
+        actor=actor,
+        request=request,
+        details={"previous_role": previous_role},
+    )
     db.commit()
     return {"status": "removed", "user_id": user_id}

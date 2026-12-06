@@ -36,6 +36,7 @@ from app.schemas.investigation import (
 )
 from app.services.ai_investigation import run_investigation_ai
 from app.services.analysis.orchestrator import create_investigation_records, run as run_deterministic_analysis
+from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
 from app.services.threat_intel import ThreatIntelProvider
 
@@ -135,6 +136,22 @@ async def create_investigation(
         tenant_id=user.tenant_id,
     )
     _enrich_investigation_indicators(investigation)
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="investigation.created",
+        resource_type="investigation",
+        resource_id=investigation.id,
+        actor=user,
+        request=request,
+        details={
+            "external_id": investigation.external_id,
+            "verdict": investigation.verdict,
+            "risk_score": investigation.risk_score,
+            "artifact_sha256": sha256,
+            "store_raw_email": bool(file_path),
+        },
+    )
     db.commit()
     db.refresh(investigation)
     return investigation
@@ -274,6 +291,7 @@ async def get_investigation(
 
 @router.get("/{investigation_id}/report")
 async def generate_investigation_report(
+    request: Request,
     investigation_id: str,
     format: str = Query(default="json", pattern="^(json|html)$"),
     db: Session = Depends(get_db),
@@ -281,6 +299,17 @@ async def generate_investigation_report(
 ):
     """Generate a clean, sanitized forensic report in JSON or isolated HTML."""
     inv = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="investigation.report_exported",
+        resource_type="investigation",
+        resource_id=inv.id,
+        actor=user,
+        request=request,
+        details={"format": format, "external_id": inv.external_id},
+    )
+    db.commit()
 
     findings_list: list[dict[str, Any]] = [
         {

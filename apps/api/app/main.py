@@ -16,7 +16,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import auth, brain, health, investigations, users
+from app.api.routes import audit, auth, brain, health, investigations, users
 from app.core.config import settings, validate_runtime_security
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.logging import reset_request_id, set_request_id, setup_logging
@@ -198,6 +198,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(audit.router)
 app.include_router(investigations.router)
 app.include_router(brain.router)
 

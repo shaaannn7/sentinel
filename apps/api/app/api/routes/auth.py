@@ -49,6 +49,7 @@ from app.services.identity import (
     verify_password,
     verify_totp,
 )
+from app.services.audit import record_audit_log
 
 router = APIRouter(
     prefix="/api/v1/auth",
@@ -121,6 +122,7 @@ def list_api_keys(
 
 @router.post("/keys", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 def create_api_key(
+    request: Request,
     payload: ApiKeyCreateRequest,
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("keys:manage")),
@@ -137,6 +139,16 @@ def create_api_key(
         role=payload.role,
         expires_in_days=payload.expires_in_days,
     )
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="auth.key.created",
+        resource_type="api_key",
+        resource_id=record.id,
+        actor=user,
+        request=request,
+        details={"name": record.name, "role": record.role, "key_prefix": record.key_prefix},
+    )
     db.commit()
     db.refresh(record)
     summary = ApiKeySummary.model_validate(record).model_dump()
@@ -145,6 +157,7 @@ def create_api_key(
 
 @router.post("/keys/{key_id}/rotate", response_model=ApiKeyCreatedResponse)
 def rotate_api_key(
+    request: Request,
     key_id: str,
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("keys:manage")),
@@ -175,6 +188,20 @@ def rotate_api_key(
     existing.revoked_at = now
     existing.replaced_by_id = replacement.id
 
+    record_audit_log(
+        db,
+        tenant_id=existing.tenant_id,
+        action="auth.key.rotated",
+        resource_type="api_key",
+        resource_id=replacement.id,
+        actor=user,
+        request=request,
+        details={
+            "previous_key_id": existing.id,
+            "role": replacement.role,
+            "key_prefix": replacement.key_prefix,
+        },
+    )
     db.commit()
     db.refresh(replacement)
     summary = ApiKeySummary.model_validate(replacement).model_dump()
@@ -183,6 +210,7 @@ def rotate_api_key(
 
 @router.post("/keys/{key_id}/revoke", response_model=ApiKeySummary)
 def revoke_api_key(
+    request: Request,
     key_id: str,
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("keys:manage")),
@@ -194,12 +222,29 @@ def revoke_api_key(
     if existing.is_active:
         existing.is_active = False
         existing.revoked_at = datetime.now(timezone.utc)
+        record_audit_log(
+            db,
+            tenant_id=existing.tenant_id,
+            action="auth.key.revoked",
+            resource_type="api_key",
+            resource_id=existing.id,
+            actor=user,
+            request=request,
+            details={"name": existing.name, "role": existing.role, "key_prefix": existing.key_prefix},
+        )
         db.commit()
         db.refresh(existing)
     return ApiKeySummary.model_validate(existing)
 
 
-def _issue_user_session(db: Session, user: User, membership: Membership) -> TokenSessionResponse:
+def _issue_user_session(
+    db: Session,
+    user: User,
+    membership: Membership,
+    *,
+    request: Request | None = None,
+    auth_method: str = "password",
+) -> TokenSessionResponse:
     access_token, expires_in = create_access_token(
         user_id=user.id,
         tenant_id=membership.organization_id,
@@ -217,6 +262,18 @@ def _issue_user_session(db: Session, user: User, membership: Membership) -> Toke
     )
     user.failed_login_attempts = 0
     user.locked_until = None
+    record_audit_log(
+        db,
+        tenant_id=membership.organization_id,
+        action="auth.login.succeeded",
+        resource_type="user",
+        resource_id=user.id,
+        actor_type="user",
+        actor_id=user.id,
+        actor_role=membership.role,
+        request=request,
+        details={"method": auth_method, "totp_enabled": user.totp_enabled},
+    )
     db.commit()
     return TokenSessionResponse(
         access_token=access_token,
@@ -260,6 +317,19 @@ def login_local_user(
     if user.locked_until is not None:
         locked_until = user.locked_until if user.locked_until.tzinfo else user.locked_until.replace(tzinfo=timezone.utc)
         if locked_until > now:
+            record_audit_log(
+                db,
+                tenant_id=org.id,
+                action="auth.login.locked",
+                resource_type="user",
+                resource_id=user.id,
+                actor_type="user",
+                actor_id=user.id,
+                actor_role="user",
+                request=request,
+                details={"method": "password"},
+            )
+            db.commit()
             raise HTTPException(
                 status_code=423,
                 detail="Account temporarily locked due to repeated failed login attempts",
@@ -271,6 +341,22 @@ def login_local_user(
         user.failed_login_attempts += 1
         if user.failed_login_attempts >= max(1, int(settings.MAX_LOGIN_ATTEMPTS)):
             user.locked_until = now + timedelta(minutes=max(1, int(settings.LOCKOUT_MINUTES)))
+        record_audit_log(
+            db,
+            tenant_id=org.id,
+            action="auth.login.failed",
+            resource_type="user",
+            resource_id=user.id,
+            actor_type="user",
+            actor_id=user.id,
+            actor_role="user",
+            request=request,
+            details={
+                "reason": "invalid_password",
+                "failed_attempts": user.failed_login_attempts,
+                "locked": user.locked_until is not None,
+            },
+        )
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
@@ -278,6 +364,22 @@ def login_local_user(
         user.failed_login_attempts += 1
         if user.failed_login_attempts >= max(1, int(settings.MAX_LOGIN_ATTEMPTS)):
             user.locked_until = now + timedelta(minutes=max(1, int(settings.LOCKOUT_MINUTES)))
+        record_audit_log(
+            db,
+            tenant_id=org.id,
+            action="auth.login.failed",
+            resource_type="user",
+            resource_id=user.id,
+            actor_type="user",
+            actor_id=user.id,
+            actor_role="user",
+            request=request,
+            details={
+                "reason": "invalid_totp",
+                "failed_attempts": user.failed_login_attempts,
+                "locked": user.locked_until is not None,
+            },
+        )
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing TOTP verification code")
 
@@ -289,7 +391,7 @@ def login_local_user(
     if membership is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not a member of target organization")
 
-    return _issue_user_session(db, user, membership)
+    return _issue_user_session(db, user, membership, request=request, auth_method="password")
 
 
 @router.post("/refresh", response_model=TokenSessionResponse)
@@ -378,6 +480,7 @@ def refresh_session(
 
 @router.post("/logout")
 def logout_session(
+    request: Request,
     payload: LogoutRequest | None = None,
     db: Session = Depends(get_db),
     principal: AuthUser = Depends(get_current_user),
@@ -400,6 +503,16 @@ def logout_session(
             )
             .update({"revoked_at": now}, synchronize_session=False)
         )
+    record_audit_log(
+        db,
+        tenant_id=principal.tenant_id,
+        action="auth.logout",
+        resource_type="session",
+        resource_id=principal.user_id or principal.key_id or principal.key_name,
+        actor=principal,
+        request=request,
+        details={"scope": "single_token" if (payload and payload.refresh_token) else "all_org_sessions"},
+    )
     db.commit()
     return {"status": "logged_out"}
 
@@ -421,6 +534,7 @@ def get_me(principal: AuthUser = Depends(get_current_user)) -> MeResponse:
 
 @router.post("/totp/enroll", response_model=TotpEnrollResponse)
 def enroll_totp(
+    request: Request,
     db: Session = Depends(get_db),
     principal: AuthUser = Depends(get_current_user),
 ) -> TotpEnrollResponse:
@@ -433,12 +547,23 @@ def enroll_totp(
     secret = generate_totp_secret()
     user.totp_secret = secret
     user.totp_enabled = False
+    record_audit_log(
+        db,
+        tenant_id=principal.tenant_id,
+        action="auth.totp.enrolled",
+        resource_type="user",
+        resource_id=user.id,
+        actor=principal,
+        request=request,
+        details={"totp_enabled": False},
+    )
     db.commit()
     return TotpEnrollResponse(secret=secret, otpauth_uri=build_totp_uri(secret, user.email))
 
 
 @router.post("/totp/verify", response_model=TotpStatusResponse)
 def verify_and_enable_totp(
+    request: Request,
     payload: TotpVerifyRequest,
     db: Session = Depends(get_db),
     principal: AuthUser = Depends(get_current_user),
@@ -452,6 +577,16 @@ def verify_and_enable_totp(
     if not verify_totp(user.totp_secret, payload.code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid TOTP verification code")
     user.totp_enabled = True
+    record_audit_log(
+        db,
+        tenant_id=principal.tenant_id,
+        action="auth.totp.enabled",
+        resource_type="user",
+        resource_id=user.id,
+        actor=principal,
+        request=request,
+        details={"totp_enabled": True},
+    )
     db.commit()
     return TotpStatusResponse(totp_enabled=True)
 
@@ -500,6 +635,7 @@ def oidc_login(tenant_slug: str | None = Query(default=None, max_length=64)) -> 
 
 @router.get("/oidc/callback", response_model=TokenSessionResponse)
 def oidc_callback(
+    request: Request,
     code: str = Query(min_length=1, max_length=2048),
     state: str = Query(min_length=10, max_length=2048),
     db: Session = Depends(get_db),
@@ -606,6 +742,19 @@ def oidc_callback(
         }
         email_domain = email.rsplit("@", 1)[-1] if "@" in email else ""
         if email_domain not in allowed_domains:
+            record_audit_log(
+                db,
+                tenant_id=org.id,
+                action="auth.oidc.denied",
+                resource_type="organization",
+                resource_id=org.id,
+                actor_type="oidc",
+                actor_id=sub,
+                actor_role="anonymous",
+                request=request,
+                details={"reason": "domain_not_allowed", "domain": email_domain},
+            )
+            db.commit()
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="OIDC auto-provisioning is not permitted for this email domain",
@@ -634,4 +783,4 @@ def oidc_callback(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not a member of organization")
         membership = existing_membership
 
-    return _issue_user_session(db, user, membership)
+    return _issue_user_session(db, user, membership, request=request, auth_method="oidc")
