@@ -34,6 +34,16 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Append-Only Audit Logs** | ORM `before_update` immutability guard on `AuditLog`, central `record_audit_log` writer with `X-Request-ID` & client IP capture, strict `sanitize_audit_details` stripping secrets and raw email content, filtered `GET /api/v1/audit-logs`, and formula-safe CSV / JSONL export. | `apps/api/app/models/tenant.py`, `apps/api/app/services/audit.py`, `apps/api/app/api/routes/audit.py`, `app/tests/test_audit_logging.py` |
 | **Retention & Offboarding** | Per-tenant `Organization.store_raw_email` (failing closed under global `STORE_RAW_EMAIL=false`), `DELETE /api/v1/investigations/{id}` (DB cascade + disk unlink), `POST /api/v1/tenant/purge-expired` (`retention_days`), and owner-only `DELETE /api/v1/tenant` (with default-org safeguard). | `apps/api/app/api/routes/tenant.py`, `apps/api/app/api/routes/investigations.py`, `app/tests/test_data_lifecycle.py` |
 
+## Implemented Phase 4 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **State Machine & Migration** | Explicit `queued -> parsing -> analyzing -> enriching -> completed \| partial \| failed` transition validator (`transition_investigation_status`), async job metadata/timestamp columns (`20261206_async_state`), sanitized `error_message` (max 256 chars), and terminal idempotency guard. | `apps/api/app/services/analysis/stages.py`, `apps/api/alembic/versions/20261206_0003_async_pipeline_state.py`, `app/tests/test_async_state_migration.py` |
+| **Worker Process Isolation & Ephemeral Cleanup** | Dedicated RQ `Worker` (`app.worker`, Compose `worker` service, Helm `worker-deployment.yaml` with `readOnlyRootFilesystem: true` & `cap_drop: ALL`), Linux `RLIMIT_CPU` bounds + RQ hard `job_timeout`, ContextVar offline socket guard during parsing/analysis (`offline_parsing_sandbox`), and `finally:` deletion of `.staging` bytes when `store_raw_email=false`. | `apps/api/app/worker.py`, `apps/api/app/services/worker_tasks.py`, `apps/api/app/services/artifact_storage.py`, `app/tests/test_async_queue_and_workers.py` |
+| **Per-Tenant Backpressure & DLQ** | Atomic Redis `INCR`+`EXPIRE` queue-depth and concurrent slot caps (`429 Retry-After`), exponential retry intervals (`[2, 10, 30]`), tenant-scoped `GET /api/v1/jobs/status`, `GET /api/v1/jobs/dlq`, and safe `POST /api/v1/investigations/{id}/requeue`. | `apps/api/app/services/queue.py`, `apps/api/app/api/routes/jobs.py`, `app/tests/test_async_queue_and_workers.py` |
+| **Circuit Breakers & TTL Cache** | Per-provider (`threat_intel`, `llm`) `CircuitBreaker` (`closed`/`open`/`half_open` backed by Redis/memory), bounded full-jitter retries honoring `Retry-After`, bounded LRU+TTL `IndicatorCache`, and `partial` fallback preserving deterministic verdict if enrichment fails. | `apps/api/app/services/resilience.py`, `apps/api/app/services/{threat_intel,llm_provider}.py`, `app/tests/test_provider_resilience.py` |
+| **Tenant-Scoped Real-Time Streams** | Authenticated `TenantRepository`-isolated `GET /api/v1/investigations/{id}/events` SSE stream with bounded keepalives/duration, plus `ETag` / `If-None-Match` (`304`) polling without cross-tenant data leakage. | `apps/api/app/api/routes/investigations.py`, `app/tests/test_sse_and_etag.py` |
+
 ## STRIDE Summary
 
 | Threat | Control |
@@ -45,9 +55,9 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Denial of Service** | Bounded uploads, iterative MIME depth & part caps, header caps, ZIP/GZIP decompression ratio limits, parse timeouts, Redis-backed SlowAPI rate limits, bounded pagination |
 | **Elevation of Privilege** | Explicit 4-role RBAC permission matrix with non-escalating assignment & owner-only tenant offboarding, non-root read-only containers (`cap_drop: ALL`, `allowPrivilegeEscalation: false`), `skops` allowlist, prompt-delimited toolless AI agents |
 
-## Residual Risks & Phase 4+ Future Surfaces
+## Residual Risks & Phase 5+ Future Surfaces
 
-- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`) outside source control, use Kubernetes external secrets, and run `alembic upgrade head` against PostgreSQL before traffic cutover.
-- **Multi-Worker Coordination & Shared Object Storage:** Multi-replica API/worker deployments should share S3/object storage for artifacts (queue isolation and durable Redis worker pipelines land in Phase 4).
-- **Automated Background Retention Scheduler:** Currently expired investigations are purged cleanly via `POST /api/v1/tenant/purge-expired`; scheduled background retention sweeps land alongside the Phase 4 worker infrastructure.
-- **Pre-Existing Web Console & External Gateways:** Frontend alignment (`apps/web`, unified `{error, code, request_id}` handling, Next.js/Zod upgrades) is scheduled for Phase 8; non-mock live threat-intel/LLM gateways must enforce connection-time DNS-rebinding SSRF checks.
+- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`) outside source control, use Kubernetes external secrets, run `alembic upgrade head` against PostgreSQL before traffic cutover, and deploy shared S3/NFS/PVC storage across multi-replica API and worker pods when `store_raw_email=true`.
+- **Automated Scheduled Retention Sweeps:** `POST /api/v1/tenant/purge-expired` is enforced on demand; recurring worker cron sweeps over `retention_days` remain slated alongside enterprise operational jobs in Phases 6–9.
+- **Process Sandboxing Limits:** `RLIMIT_CPU` and ContextVar socket blocking isolate Python parsing jobs cleanly, while `RLIMIT_AS` is omitted on Linux workers due to scikit-learn/OpenBLAS mmap reservation constraints (bounded at container cgroup/Kubernetes limit level instead).
+- **Pre-Existing Web Console & External Gateways:** Frontend alignment (`apps/web`, `202` queued/SSE handling, unified `{error, code, request_id}` handling, Next.js/Zod upgrades) is scheduled for Phase 8; non-mock live threat-intel/LLM gateways must enforce connection-time DNS-rebinding SSRF checks.

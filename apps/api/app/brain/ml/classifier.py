@@ -250,6 +250,30 @@ def train(
 # Inference
 # ---------------------------------------------------------------------------
 
+
+def _disable_estimator_parallelism(estimator: Any, _seen: Optional[set[int]] = None) -> None:
+    """Force single-job execution on loaded sklearn ensembles to avoid joblib fork overhead per sample."""
+    seen = _seen if _seen is not None else set()
+    obj_id = id(estimator)
+    if estimator is None or obj_id in seen:
+        return
+    seen.add(obj_id)
+    if hasattr(estimator, "n_jobs"):
+        try:
+            estimator.n_jobs = 1
+        except (AttributeError, TypeError) as exc:
+            logger.debug("Skipping n_jobs override on %s: %s", type(estimator).__name__, exc)
+    for attr in ("steps", "named_steps", "estimators_", "estimators"):
+        child = getattr(estimator, attr, None)
+        if isinstance(child, dict):
+            for val in child.values():
+                _disable_estimator_parallelism(val, seen)
+        elif isinstance(child, (list, tuple)):
+            for item in child:
+                val = item[1] if isinstance(item, tuple) and len(item) == 2 else item
+                _disable_estimator_parallelism(val, seen)
+
+
 class BrainClassifier:
     """
     Thread-safe singleton wrapper around the persisted ML model.
@@ -323,6 +347,7 @@ class BrainClassifier:
                 f"Refusing skops model containing unapproved types: {', '.join(unexpected)}"
             )
         self._pipe = sio.load(self._path, trusted=untrusted)
+        _disable_estimator_parallelism(self._pipe)
         self._sha256 = actual_hash
         self._version = str(self._meta.get("model_version") or MODEL_VERSION)
         logger.info(
@@ -365,8 +390,10 @@ class BrainClassifier:
         if np.asarray(vec).shape != (N_FEATURES,):
             raise ValueError(f"Expected feature vector with shape ({N_FEATURES},), got {np.asarray(vec).shape}")
         X = self._validate_input(np.asarray(vec).reshape(1, -1))
-        label = int(self._pipe.predict(X)[0])
         proba = self._pipe.predict_proba(X)[0]
+        classes = getattr(self._pipe, "classes_", None)
+        label_idx = int(np.argmax(proba))
+        label = int(classes[label_idx]) if classes is not None else label_idx
 
         # Keep high-confidence, explainable indicators from being discarded by
         # a stale or synthetic-data-trained model. The deterministic rule

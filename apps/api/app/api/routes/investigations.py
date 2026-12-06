@@ -173,11 +173,11 @@ async def create_investigation(
             tenant_id=user.tenant_id,
             action="investigation.queued",
             resource_type="investigation",
-            resource_id=investigation.id,
+            resource_id=inv_id,
             actor=user,
             request=request,
             details={
-                "external_id": investigation.external_id,
+                "external_id": ext_id,
                 "job_id": job_id,
                 "artifact_sha256": sha256,
                 "store_raw_email": retain_raw,

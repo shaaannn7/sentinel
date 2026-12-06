@@ -23,15 +23,19 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 | --- | --- | --- | --- |
 | `GET` | `/health` | none | Liveness probe returning `{"status": "ok"}`. |
 | `GET` | `/ready` | none | Readiness probe returning `{"status": "ok"\|"degraded", "db": "ok"\|"unavailable", "redis": "ok"\|"not_configured"\|"unavailable"}` (`503` if DB down). |
-| `POST` | `/api/v1/investigations` | analyst | Multipart `.eml` upload, bounded parse-before-store, deterministic analysis, and UUID-scoped `INV-{id[:8]}` identifier. |
-| `GET` | `/api/v1/investigations` | viewer | Paginated list (`skip >= 0`, `1 <= limit <= 100`), deterministic `created_at DESC, id DESC` ordering, optional `verdict`/`status` filters. |
-| `GET` | `/api/v1/investigations/{id}` | viewer | Full `InvestigationDetailResponse` (UUID or `external_id`). |
-| `POST` | `/api/v1/investigations/{id}/analyze` | analyst | Synchronous deterministic rerun on stored `.eml` artifact. |
-| `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment (returns explicit unavailable state if unconfigured). |
+| `POST` | `/api/v1/investigations` | analyst | Multipart `.eml` upload (`413` over `MAX_UPLOAD_SIZE`). In `JOB_QUEUE_MODE=redis` (or `auto` with Redis configured), stages bytes, creates `queued` row, enqueues RQ job, and returns **`202 Accepted`** (`429 Retry-After` if tenant queue full). Inline mode parses/analyzes synchronously and returns **`200 OK`**. |
+| `GET` | `/api/v1/investigations` | viewer | Paginated list (`skip >= 0`, `1 <= limit <= 100`), deterministic `created_at DESC, id DESC` ordering, optional `verdict`/`status` filters (`complete` alias normalized to `completed`). Supports `ETag` / `If-None-Match` (`304 Not Modified`). |
+| `GET` | `/api/v1/investigations/{id}` | viewer | Full `InvestigationDetailResponse` (UUID or `external_id`). Supports `ETag` / `If-None-Match` (`304 Not Modified`). |
+| `GET` | `/api/v1/investigations/{id}/events` | viewer | Authenticated, tenant-scoped SSE (`text/event-stream`) emitting compact progress/status JSON until terminal state (`completed`/`partial`/`failed`) with bounded heartbeats and stream timeout. |
+| `POST` | `/api/v1/investigations/{id}/requeue` | analyst | Safely requeue a `failed` or `partial` investigation into Redis/RQ (`409` if already active/completed). |
+| `POST` | `/api/v1/investigations/{id}/analyze` | analyst | Deterministic rerun on stored `.eml` artifact (`202` queued in Redis mode or `200` inline). |
+| `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment (circuit breaker + bounded retries; explicit unavailable state if unconfigured). |
 | `GET` | `/api/v1/investigations/{id}/ai-reports` | viewer | Public validated AI audit outputs (excludes raw provider prompt/response payloads). |
-| `POST` | `/api/v1/investigations/{id}/enrich` | analyst | Threat-intel enrichment with private/internal SSRF safety gates (`mock` provider by default). |
+| `POST` | `/api/v1/investigations/{id}/enrich` | analyst | Threat-intel enrichment with private/internal SSRF safety gates, TTL cache, jittered backoff, and circuit breaker (`503 Retry-After` when open). |
 | `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON or CSP-sandboxed sanitized HTML (audited). |
 | `DELETE` | `/api/v1/investigations/{id}` | admin | Delete investigation, cascaded child rows, and stored `.eml` bytes on disk (audited). |
+| `GET` | `/api/v1/jobs/status` | viewer | Tenant queue depth, inflight count, per-provider (`threat_intel`, `llm`) circuit breaker states, and indicator cache stats. |
+| `GET` | `/api/v1/jobs/dlq` | admin | Tenant-scoped list of failed/DLQ investigations (`error_class`, `error_message`, `attempt_count`, `dlq_at`). |
 | `GET` | `/api/v1/brain/status` | viewer | Verified `skops` model metadata (`model_version`, `model_sha256`), ensemble weights, and runtime threat memory stats. |
 | `GET` | `/api/v1/brain/explain/{id}` | viewer | Top feature attributions and rule signals for stored investigation artifact (`404` if `STORE_RAW_EMAIL=false` skipped disk retention). |
 | `POST` | `/api/v1/brain/retrain` | admin | Schedules background model training job carrying caller `request_id` (audited). |
@@ -61,21 +65,21 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 ### `POST /api/v1/investigations` Notes
 
 - Validates `.eml` extension and streams body up to `MAX_UPLOAD_SIZE` (default 10 MiB; returns `413` if exceeded).
-- Parses deterministically **before** writing artifacts to disk so malformed emails, deep MIME bombs, excessive part counts, parse timeouts, or zip/gzip decompression bombs fail cleanly (`400`) without orphaned files.
-- When `STORE_RAW_EMAIL=false`, computes SHA-256 and parses without persisting raw `.eml` bytes to disk (`file_path=""`).
-- Deterministic scoring sets `Investigation.verdict`, `Investigation.risk_score`, `Investigation.score_breakdown`, and `score_version`. Brain v2 (`model.skops` + rule signals + runtime memory) appends advisory summary metadata without overriding deterministic verdict/risk score.
+- In **inline mode**, parses deterministically **before** writing artifacts to disk so malformed emails, MIME bombs, excessive parts, timeouts, or zip/gzip decompression bombs fail cleanly (`400`) without orphaned files.
+- In **async queue mode (`JOB_QUEUE_MODE=redis` / `auto` with Redis)**, checks per-tenant queue depth first (`429 Retry-After` when full), stores either persistent (`tenants/{id}`) or ephemeral `.staging` bytes, creates a `queued` investigation (`202 Accepted`), and dispatches to an isolated RQ worker (`app.worker`). If `store_raw_email=false` globally or per-tenant, the worker deletes the ephemeral `.staging` file inside `finally:` right after parsing.
+- Deterministic scoring sets `Investigation.verdict`, `Investigation.risk_score`, `Investigation.score_breakdown`, and `score_version`. Optional external enrichment degrades to `partial` without losing deterministic findings. Brain v2 (`model.skops` + rule signals + runtime memory) appends advisory metadata without overriding deterministic verdict/risk score.
 
-## Current Limitations (Tracked for Phases 4–8)
+## Current Limitations (Tracked for Phases 5–8)
 
-- Synchronous request-path analysis on upload/rerun (Redis durable job queue & worker isolation land in **Phase 4**).
 - Manual `.eml` / CLI upload & folder watcher only (M365, Gmail, and IMAP ingestion connectors land in **Phase 5**).
-- Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with unified `{error, code, request_id}` envelopes, multi-tenant login, and `/ready` schema until **Phase 8**.
+- Automated cron/worker schedule sweeping `retention_days` (`POST /api/v1/tenant/purge-expired` currently manual/admin-triggered) and enterprise SOAR actions/PDF/STIX exports land in **Phases 6–9**.
+- Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with `202` queued status/SSE streams, unified `{error, code, request_id}` envelopes, multi-tenant login, and `/ready` schema until **Phase 8**.
 
 ## Verification Commands
 
 ```bash
 cd apps/api
 pytest -v
-ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/investigations.py app/api/routes/brain.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
-mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
+ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/api/routes/investigations.py app/api/routes/brain.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/models/investigation.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py scripts/load_bench.py
+mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
 ```

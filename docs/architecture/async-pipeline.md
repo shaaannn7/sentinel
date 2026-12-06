@@ -68,4 +68,19 @@ Redis Queue (per-tenant fairness / limits)▼
 
 ## 7. Load Benchmark (`apps/api/scripts/load_bench.py`)
 
-- Reproducible benchmark script exercising concurrent multi-tenant `.eml` uploads -> Redis/RQ worker drain -> polling completion under configurable concurrency, reporting p50/p95/p99 enqueue latency, end-to-end completion latency, throughput (msg/s), and the measured primary bottleneck.
+- Reproducible benchmark script exercising concurrent multi-tenant `.eml` uploads (`POST /api/v1/investigations` returning `202 Accepted`) -> Redis/RQ worker drain -> status completion under configurable concurrency, reporting p50/p95/p99 enqueue latency, cold/warm worker latencies, throughput (msg/s), and end-to-end duration.
+- **Command:** `python apps/api/scripts/load_bench.py --count 25 --concurrency 4`
+- **Hardware / Harness:** `x86_64`, `8` vCPUs, Python `3.14.10`, SQLite WAL + `fakeredis` + `rq==3.0.1` `SimpleWorker` (`inprocess-sqlite-fakeredis-rq`).
+- **Observed Baseline (before worker preload & classifier single-pass fix):**
+  - Enqueue (`concurrency=4`): **`19.28 req/s`** (`p50=179.84 ms`, `p95=502.60 ms`, `p99=520.70 ms`)
+  - Worker drain: **`1.06 msg/s`** (`cold_first_job=14,748.76 ms`, `warm_p50=323.67 ms`, `warm_p95=503.28 ms`, `warm_p99=747.13 ms`), total end-to-end **`25.02 s`** (`25/25` completed, `0` failed)
+- **Measured Bottleneck:**
+  1. Lazy loading the `15 MB` stacked `skops` ensemble inside the first job incurred **`14.75 s`** (repeating on every RQ `fork()` if un-preloaded in the parent `app.worker` process).
+  2. `BrainClassifier.predict_one()` invoked both `predict(X)` and `predict_proba(X)` per email while loaded estimators ran with `n_jobs=-1` (`joblib` dispatch overhead on 1-row matrices), pushing `Brain.analyse()` to `198–296 ms` per warm job.
+- **Applied Fixes (`app/worker.py`, `app/brain/ml/classifier.py`, `app/api/routes/investigations.py`):**
+  - Added `preload_worker_runtime()` in `app.worker` before `worker.work()` so verified `model.skops` pages are shared across forked child jobs (`8.83 s` one-time worker boot preload).
+  - Removed redundant `predict(X)` call inside `BrainClassifier.predict_one()` (single `predict_proba(X)` pass) and forced `n_jobs=1` on loaded single-sample inference estimators (`Brain.analyse()` dropped to `44–57 ms`).
+  - Avoided post-commit expired ORM attribute reload in `create_investigation` (`inv_id` / `ext_id`).
+- **Observed Post-Fix Benchmark (same 25-message / 4-thread harness):**
+  - Enqueue (`concurrency=4`): **`20.78 req/s`** (`p50=160.38 ms`, `p95=298.55 ms`, `p99=309.05 ms`)
+  - Worker drain: **`8.82 msg/s` (`8.3x` improvement)** (`first_job=181.03 ms`, `warm_p50=100.21 ms`, `warm_p95=119.94 ms`, `warm_p99=120.83 ms`), total end-to-end **`4.208 s`** (`25/25` completed, `0` failed).
