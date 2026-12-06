@@ -35,10 +35,16 @@ from app.schemas.connector import (
 )
 from app.services.audit import record_audit_log
 from app.services.connectors.base import (
+    SyncBatchSummary,
     ingest_email_for_connector,
     record_connector_error,
     record_connector_success,
     validate_connector_endpoint,
+)
+from app.services.connectors.gmail import (
+    GmailQuotaError,
+    sync_gmail_connector,
+    test_gmail_connection,
 )
 from app.services.connectors.m365_graph import (
     ensure_m365_subscription,
@@ -320,6 +326,9 @@ def test_connector_connection(
         elif connector.connector_type == "m365":
             detail = test_m365_connection(db, connector)
             ok = True
+        elif connector.connector_type == "gmail":
+            detail = test_gmail_connection(db, connector)
+            ok = True
         else:
             detail = f"Connector type {connector.connector_type!r} test adapter not yet registered"
             ok = False
@@ -390,10 +399,15 @@ def sync_connector_now(
             health_status=connector.health_status,
         )
 
-    if connector.connector_type == "m365":
+    pull_runner = {
+        "m365": sync_m365_connector,
+        "gmail": sync_gmail_connector,
+    }.get(connector.connector_type)
+
+    if pull_runner is not None:
         req_id = getattr(request.state, "request_id", None)
         try:
-            summary = sync_m365_connector(db, connector, request_id=req_id)
+            summary: SyncBatchSummary = pull_runner(db, connector, request_id=req_id)
             record_connector_success(connector)
             record_audit_log(
                 db,
@@ -423,11 +437,17 @@ def sync_connector_now(
             )
         except HTTPException:
             raise
+        except GmailQuotaError as exc:
+            err_msg = record_connector_error(connector, exc)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=err_msg) from exc
         except Exception as exc:
             err_msg = record_connector_error(connector, exc)
             db.commit()
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY if "HTTP 429" not in err_msg else status.HTTP_503_SERVICE_UNAVAILABLE,
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE
+                if "HTTP 429" in err_msg
+                else status.HTTP_502_BAD_GATEWAY,
                 detail=err_msg,
             ) from exc
 
