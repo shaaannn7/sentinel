@@ -41,6 +41,7 @@ from app.schemas.investigation import (
     InvestigationListResponse,
 )
 from app.services.ai_investigation import run_investigation_ai
+from app.services.llm_provider import LLMProvider
 from app.services.outbound.dispatcher import trigger_post_analysis_outbound
 from app.services.scoring.rules import get_rule_rationale
 from app.services.analysis.orchestrator import (
@@ -322,7 +323,18 @@ async def analyze_investigation_with_ai(
     user: AuthUser = Depends(require_permission("ai:run")),
 ):
     """Run optional bounded AI enrichment; deterministic results remain authoritative."""
-    investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    repo = TenantRepository(db, user.tenant_id)
+    org = repo.require_active_organization()
+    investigation = repo.get_investigation_or_404(investigation_id)
+    provider = LLMProvider()
+    if getattr(provider, "is_external", False) and not bool(getattr(org, "allow_third_party_ai", False)):
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Third-party AI content processing is disabled by organization policy "
+                "(set allow_third_party_ai=true via PATCH /api/v1/tenant/settings to allow external transfer)"
+            ),
+        )
     run_investigation_ai(db, investigation)
     db.commit()
     db.refresh(investigation)

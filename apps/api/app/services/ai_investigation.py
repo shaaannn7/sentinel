@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, TypeVar
+from typing import Any, cast
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.ai_audit import AIAudit
 from app.models.investigation import Investigation
+from app.models.tenant import Organization
 from app.schemas.ai import AI_OUTPUT_MODELS
 from app.services.llm_provider import LLMProvider, LLMUnavailableError
 
-T = TypeVar("T", bound=BaseModel)
 PROMPT_VERSIONS = {
     "header": "header-agent-v1",
     "url": "url-agent-v1",
@@ -86,7 +86,7 @@ def build_prompt(agent: str, evidence: dict[str, Any]) -> str:
     )
 
 
-def _parse_response(raw: str, model: type[T]) -> T:
+def _parse_response(raw: str, model: type[BaseModel]) -> BaseModel:
     value = json.loads(raw)
     return model.model_validate(value)
 
@@ -111,7 +111,7 @@ def run_agent(
 ) -> tuple[dict[str, Any] | None, AIAudit]:
     """Run one bounded agent with validation retries and explicit fallback."""
     provider = provider or LLMProvider()
-    model = AI_OUTPUT_MODELS[agent]
+    model = cast(type[BaseModel], AI_OUTPUT_MODELS[agent])
     evidence = evidence_for(investigation)
     evidence_ids = [item["id"] for item in evidence.get("indicators", []) if "id" in item]
     evidence_ids += [item["id"] for item in evidence.get("hops", []) if "id" in item]
@@ -131,6 +131,22 @@ def run_agent(
             validation_status="unavailable",
             attempt_count=0,
             error="AI enrichment unavailable; deterministic analysis completed.",
+        )
+        db.add(audit)
+        return None, audit
+
+    org = db.get(Organization, investigation.tenant_id)
+    if getattr(provider, "is_external", False) and (org is None or not bool(org.allow_third_party_ai)):
+        audit = AIAudit(
+            tenant_id=investigation.tenant_id,
+            investigation_id=investigation.id,
+            agent=agent,
+            model=settings.LLM_MODEL,
+            prompt_version=PROMPT_VERSIONS[agent],
+            input_evidence_ids=evidence_ids,
+            validation_status="blocked_by_policy",
+            attempt_count=0,
+            error="Third-party AI content transfer is disabled for this organization (allow_third_party_ai=false).",
         )
         db.add(audit)
         return None, audit

@@ -33,9 +33,9 @@ from app.services.scoring.engine import ScoreResult
 
 logger = logging.getLogger(__name__)
 
-# Fusion weights (must sum to 1.0)
-W_ML     = 0.55
-W_RULE   = 0.35
+# Calibrated Phase 7 fusion weights (deterministic rules lead to eliminate synthetic ML FP noise)
+W_ML = 0.25
+W_RULE = 0.65
 W_MEMORY = 0.10
 
 # Verdict thresholds (probability that email is threat)

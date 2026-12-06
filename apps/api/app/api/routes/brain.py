@@ -17,13 +17,15 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from sqlalchemy.orm import Session
 
-from app.db.session import get_db
+from app.brain.ensemble.engine import W_MEMORY, W_ML, W_RULE
+from app.brain.explainer import explain
+from app.brain.orchestrator import Brain
 from app.core.auth import AuthUser
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import require_permission
-from app.brain.orchestrator import Brain
-from app.brain.explainer import explain
+from app.db.session import get_db
+from app.eval.drift import compute_drift_report
 from app.services.audit import record_audit_log
 from app.services.email_parser.parser import parse_email
 from app.api.routes.investigations import get_investigation_or_404
@@ -72,9 +74,9 @@ def get_brain_status(user: AuthUser = Depends(require_permission("brain:read")))
             "per_class": meta.get("per_class", {}),
         },
         "ensemble_weights": {
-            "ml_classifier": 0.55,
-            "deterministic_rules": 0.35,
-            "threat_memory": 0.10,
+            "ml_classifier": W_ML,
+            "deterministic_rules": W_RULE,
+            "threat_memory": W_MEMORY,
         },
         "thresholds": {
             "malicious": 0.70,
@@ -84,6 +86,15 @@ def get_brain_status(user: AuthUser = Depends(require_permission("brain:read")))
         },
         "memory": mem_stats,
     }
+
+
+@router.get("/drift")
+def get_brain_drift(
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("brain:read")),
+) -> Dict[str, Any]:
+    """Return tenant-scoped score distribution drift and analyst feedback disagreement alerts."""
+    return compute_drift_report(db, user.tenant_id)
 
 
 @router.get("/explain/{investigation_id}")

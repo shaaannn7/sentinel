@@ -15,6 +15,7 @@ class TenantSettingsResponse(BaseModel):
     is_active: bool
     store_raw_email: bool
     retention_days: Optional[int] = None
+    allow_third_party_ai: bool = False
     global_store_raw_email: bool
     effective_store_raw_email: bool
     created_at: datetime
@@ -24,6 +25,7 @@ class TenantSettingsResponse(BaseModel):
 class TenantSettingsUpdateRequest(BaseModel):
     store_raw_email: Optional[bool] = None
     retention_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    allow_third_party_ai: Optional[bool] = None
 
 
 class RetentionPurgeResponse(BaseModel):

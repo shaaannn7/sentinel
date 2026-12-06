@@ -95,12 +95,15 @@ class LLMProvider:
         if provider == "mock" and settings.LLM_MOCK_ENABLED:
             self.backend: BaseLLM = MockLLM()
             self.available = True
+            self.is_external = False
         elif provider in {"openai", "openai-compatible"}:
             self.backend = OpenAILLM()
             self.available = bool(settings.LLM_API_KEY)
+            self.is_external = True
         else:
             self.backend = MockLLM()
             self.available = False
+            self.is_external = provider not in {"", "mock"}
 
     def get_response(self, prompt: str) -> str:
         if not self.available:

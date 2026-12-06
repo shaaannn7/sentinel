@@ -38,6 +38,7 @@ def _to_settings_response(org: Organization) -> TenantSettingsResponse:
         is_active=org.is_active,
         store_raw_email=org.store_raw_email,
         retention_days=org.retention_days,
+        allow_third_party_ai=bool(getattr(org, "allow_third_party_ai", False)),
         global_store_raw_email=global_raw,
         effective_store_raw_email=bool(global_raw and org.store_raw_email),
         created_at=org.created_at,
@@ -68,6 +69,8 @@ def update_tenant_settings(
         org.store_raw_email = payload.store_raw_email
     if "retention_days" in payload.model_fields_set:
         org.retention_days = payload.retention_days
+    if payload.allow_third_party_ai is not None:
+        org.allow_third_party_ai = payload.allow_third_party_ai
 
     record_audit_log(
         db,
@@ -80,6 +83,7 @@ def update_tenant_settings(
         details={
             "store_raw_email": org.store_raw_email,
             "retention_days": org.retention_days,
+            "allow_third_party_ai": bool(getattr(org, "allow_third_party_ai", False)),
             "effective_store_raw_email": bool(settings.STORE_RAW_EMAIL and org.store_raw_email),
         },
     )
