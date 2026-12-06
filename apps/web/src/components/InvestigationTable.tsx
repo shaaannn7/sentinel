@@ -9,9 +9,9 @@ export interface InvestigationRow {
   externalId: string;
   subject: string;
   sender: string;
-  verdict: 'benign' | 'suspicious' | 'malicious' | 'unknown';
+  verdict: 'benign' | 'suspicious' | 'phishing' | 'malicious' | 'unknown';
   riskScore: number;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
+  status: 'queued' | 'pending' | 'processing' | 'completed' | 'failed';
   createdAt: string;
 }
 

@@ -1,6 +1,7 @@
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { useInvestigation } from '../../../src/lib/hooks/useInvestigation';
+import type { Verdict, InvestigationStatus } from '../../../src/lib/api/types';
 import AppShell from '../../../src/components/AppShell';
 import PageHeader from '../../../src/components/PageHeader';
 import StatCard from '../../../src/components/StatCard';
@@ -120,10 +121,10 @@ interface OverviewTabProps {
     id: string;
     externalId: string;
     subject: string;
-    verdict: 'benign' | 'suspicious' | 'malicious' | 'unknown';
+    verdict: Verdict;
     riskScore: number;
     confidence: number;
-    status: 'pending' | 'processing' | 'completed' | 'failed';
+    status: InvestigationStatus;
     summary: string;
     createdAt: string;
     artifact: {
@@ -601,10 +602,10 @@ interface ReportTabProps {
     id: string;
     externalId: string;
     subject: string;
-    verdict: 'benign' | 'suspicious' | 'malicious' | 'unknown';
+    verdict: Verdict;
     riskScore: number;
     confidence: number;
-    status: 'pending' | 'processing' | 'completed' | 'failed';
+    status: InvestigationStatus;
     summary: string;
     createdAt: string;
   };
