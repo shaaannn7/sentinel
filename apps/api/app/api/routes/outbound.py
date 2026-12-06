@@ -1,0 +1,399 @@
+"""API routes for tenant-scoped outbound integrations, notifications, webhooks, and delivery logs."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.orm import Session
+
+from app.core.auth import AuthUser
+from app.core.config import settings
+from app.core.permissions import require_permission
+from app.db.session import get_db
+from app.db.tenant import TenantRepository
+from app.models.analysis import Evidence
+from app.models.investigation import Investigation
+from app.models.outbound import OutboundDeliveryLog, OutboundIntegration
+from app.schemas.outbound import (
+    DeliveryLogListResponse,
+    DeliveryLogResponse,
+    OutboundDispatchRequest,
+    OutboundDispatchResponse,
+    OutboundIntegrationCreateRequest,
+    OutboundIntegrationListResponse,
+    OutboundIntegrationResponse,
+    OutboundIntegrationUpdateRequest,
+)
+from app.services.audit import record_audit_log
+from app.services.connectors.base import validate_connector_endpoint
+from app.services.connectors.secrets import (
+    seal_outbound_credentials,
+    unseal_outbound_credentials,
+)
+from app.services.outbound.dispatcher import (
+    dispatch_for_integration,
+    dispatch_investigation_events,
+)
+from app.services.outbound.http_client import resolve_integration_url
+
+router = APIRouter(tags=["outbound"])
+
+
+def require_outbound_enabled() -> None:
+    """Fail closed when OUTBOUND_INTEGRATIONS_ENABLED is false."""
+    if not settings.OUTBOUND_INTEGRATIONS_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Outbound integrations are disabled "
+                "(set OUTBOUND_INTEGRATIONS_ENABLED=true with CREDENTIALS_MASTER_KEY to enable)"
+            ),
+        )
+
+
+def _validate_integration_policy(
+    *,
+    integration_type: str,
+    config: dict,
+    credentials: dict,
+) -> None:
+    """Validate SSRF-safe target endpoints and required fields at integration create/update time."""
+    raw_url = str(
+        credentials.get("webhook_url")
+        or config.get("webhook_url")
+        or config.get("url")
+        or config.get("base_url")
+        or ""
+    ).strip()
+    if raw_url:
+        try:
+            validate_connector_endpoint(raw_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    elif integration_type in {"slack", "teams", "webhook"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Integration type {integration_type!r} requires a valid target URL",
+        )
+
+
+def _build_synthetic_test_investigation(tenant_id: str) -> Investigation:
+    inv = Investigation(
+        id=str(uuid.uuid4()),
+        tenant_id=tenant_id,
+        external_id="INV-OUTBOUND-TEST",
+        status="completed",
+        subject="Verify account at https://paypa1-example.test/login",
+        sender="alerts@paypa1-example.test",
+        verdict="suspicious",
+        risk_score=74.5,
+        confidence=88.0,
+        confidence_level="HIGH",
+        score_version="2026.10",
+    )
+    inv.evidence = [
+        Evidence(
+            id="EV-TEST-1",
+            tenant_id=tenant_id,
+            investigation_id=inv.id,
+            type="url_reputation",
+            source="outbound_test",
+            value="https://paypa1-example.test/login",
+            description="Connectivity probe for lookalike URL https://paypa1-example.test/login",
+        )
+    ]
+    return inv
+
+
+@router.post(
+    "/api/v1/integrations",
+    response_model=OutboundIntegrationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def create_outbound_integration(
+    request: Request,
+    payload: OutboundIntegrationCreateRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:manage")),
+):
+    """Create a tenant-scoped outbound integration with encrypted credentials."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    _validate_integration_policy(
+        integration_type=payload.integration_type,
+        config=payload.config,
+        credentials=payload.credentials,
+    )
+
+    integration = OutboundIntegration(
+        id=str(uuid.uuid4()),
+        tenant_id=user.tenant_id,
+        name=payload.name.strip(),
+        integration_type=payload.integration_type,
+        enabled=payload.enabled,
+        rules=dict(payload.rules),
+        config=dict(payload.config),
+        health_status="unknown",
+    )
+    db.add(integration)
+    seal_outbound_credentials(db, integration, dict(payload.credentials))
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="integration.created",
+        resource_type="outbound_integration",
+        resource_id=integration.id,
+        actor=user,
+        request=request,
+        details={"integration_type": integration.integration_type, "enabled": integration.enabled},
+    )
+    db.commit()
+    db.refresh(integration)
+    return integration
+
+
+@router.get(
+    "/api/v1/integrations",
+    response_model=OutboundIntegrationListResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def list_outbound_integrations(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:read")),
+):
+    """List tenant-scoped outbound integrations with masked credentials."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    query = repo.query_outbound_integrations().order_by(
+        OutboundIntegration.created_at.desc(), OutboundIntegration.id.desc()
+    )
+    total = query.count()
+    items = [OutboundIntegrationResponse.model_validate(i) for i in query.offset(skip).limit(limit).all()]
+    return OutboundIntegrationListResponse(items=items, total=total, skip=skip, limit=limit)
+
+
+@router.get(
+    "/api/v1/integrations/{integration_id}",
+    response_model=OutboundIntegrationResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def get_outbound_integration(
+    integration_id: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:read")),
+):
+    """Fetch a single tenant-scoped outbound integration without decrypting secrets."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    return repo.get_outbound_integration_or_404(integration_id)
+
+
+@router.patch(
+    "/api/v1/integrations/{integration_id}",
+    response_model=OutboundIntegrationResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def update_outbound_integration(
+    integration_id: str,
+    request: Request,
+    payload: OutboundIntegrationUpdateRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:manage")),
+):
+    """Update outbound integration rules, config, enablement, or rotated credentials."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    integration = repo.get_outbound_integration_or_404(integration_id)
+
+    new_config = dict(payload.config) if payload.config is not None else dict(integration.config or {})
+    effective_creds = (
+        dict(payload.credentials)
+        if payload.credentials is not None
+        else unseal_outbound_credentials(db, integration)
+    )
+    _validate_integration_policy(
+        integration_type=integration.integration_type,
+        config=new_config,
+        credentials=effective_creds,
+    )
+
+    if payload.name is not None:
+        integration.name = payload.name.strip()
+    if payload.enabled is not None:
+        integration.enabled = payload.enabled
+    if payload.rules is not None:
+        integration.rules = dict(payload.rules)
+    if payload.config is not None:
+        integration.config = new_config
+    if payload.credentials is not None:
+        seal_outbound_credentials(db, integration, dict(payload.credentials))
+
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="integration.updated",
+        resource_type="outbound_integration",
+        resource_id=integration.id,
+        actor=user,
+        request=request,
+        details={"integration_type": integration.integration_type, "enabled": integration.enabled},
+    )
+    db.commit()
+    db.refresh(integration)
+    return integration
+
+
+@router.delete(
+    "/api/v1/integrations/{integration_id}",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def delete_outbound_integration(
+    integration_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:manage")),
+):
+    """Delete a tenant-scoped outbound integration and its delivery history."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    integration = repo.get_outbound_integration_or_404(integration_id)
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="integration.deleted",
+        resource_type="outbound_integration",
+        resource_id=integration.id,
+        actor=user,
+        request=request,
+        details={"integration_type": integration.integration_type},
+    )
+    db.delete(integration)
+    db.commit()
+    return {"deleted": True, "integration_id": integration_id}
+
+
+@router.post(
+    "/api/v1/integrations/{integration_id}/test",
+    response_model=DeliveryLogResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def test_outbound_integration(
+    integration_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:manage")),
+):
+    """Send a synthetic defanged connectivity test payload for an outbound integration."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    integration = repo.get_outbound_integration_or_404(integration_id)
+    try:
+        creds = unseal_outbound_credentials(db, integration)
+        resolve_integration_url(integration, creds)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    synthetic_inv = _build_synthetic_test_investigation(user.tenant_id)
+    log = dispatch_for_integration(
+        db,
+        integration=integration,
+        inv=synthetic_inv,
+        event_type="outbound.test",
+        link_investigation=False,
+    )
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="integration.tested",
+        resource_type="outbound_integration",
+        resource_id=integration.id,
+        actor=user,
+        request=request,
+        details={"status": log.status, "http_status": log.http_status},
+    )
+    db.commit()
+    db.refresh(log)
+    return log
+
+
+@router.get(
+    "/api/v1/integrations/{integration_id}/deliveries",
+    response_model=DeliveryLogListResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def list_integration_deliveries(
+    integration_id: str,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:read")),
+):
+    """List tenant-scoped outbound delivery logs for one integration."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    repo.get_outbound_integration_or_404(integration_id)
+    query = (
+        repo.query_delivery_logs()
+        .filter(OutboundDeliveryLog.integration_id == integration_id)
+        .order_by(OutboundDeliveryLog.created_at.desc())
+    )
+    total = query.count()
+    items = [DeliveryLogResponse.model_validate(row) for row in query.offset(skip).limit(limit).all()]
+    return DeliveryLogListResponse(items=items, total=total, skip=skip, limit=limit)
+
+
+@router.post(
+    "/api/v1/investigations/{investigation_id}/dispatch",
+    response_model=OutboundDispatchResponse,
+    dependencies=[Depends(require_outbound_enabled)],
+)
+def dispatch_investigation_outbound(
+    investigation_id: str,
+    request: Request,
+    payload: OutboundDispatchRequest | None = None,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("integrations:manage")),
+):
+    """Trigger outbound notifications, webhooks, or ticketing for a completed investigation."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    inv = repo.get_investigation_or_404(investigation_id)
+    body = payload or OutboundDispatchRequest()
+    if body.integration_id is not None:
+        repo.get_outbound_integration_or_404(body.integration_id)
+
+    logs = dispatch_investigation_events(
+        db,
+        inv=inv,
+        event_type="investigation.manual_dispatch",
+        integration_id=body.integration_id,
+        ignore_rules=body.ignore_rules,
+    )
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="investigation.dispatched",
+        resource_type="investigation",
+        resource_id=inv.id,
+        actor=user,
+        request=request,
+        details={"dispatched": len(logs), "integration_id": body.integration_id},
+    )
+    db.commit()
+    for row in logs:
+        db.refresh(row)
+
+    delivered = sum(1 for row in logs if row.status == "delivered")
+    failed = len(logs) - delivered
+    return OutboundDispatchResponse(
+        investigation_id=inv.id,
+        dispatched=len(logs),
+        delivered=delivered,
+        failed=failed,
+        deliveries=[DeliveryLogResponse.model_validate(row) for row in logs],
+    )
