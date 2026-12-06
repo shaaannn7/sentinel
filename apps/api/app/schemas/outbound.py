@@ -89,3 +89,34 @@ class OutboundDispatchResponse(BaseModel):
     delivered: int
     failed: int
     deliveries: list[DeliveryLogResponse]
+
+
+class FeedbackCreateRequest(BaseModel):
+    label: FeedbackLabel
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class FeedbackResponse(BaseModel):
+    id: str
+    tenant_id: str
+    investigation_id: str
+    user_id: str | None = None
+    actor_name: str
+    label: str
+    reason: str | None = None
+    verdict_at_feedback: str
+    risk_score_at_feedback: float
+    model_version: str | None = None
+    score_version: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class FeedbackListResponse(BaseModel):
+    items: list[FeedbackResponse]
+    total: int
+    skip: int
+    limit: int
+    summary: dict[str, int]

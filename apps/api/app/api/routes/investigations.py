@@ -41,6 +41,7 @@ from app.schemas.investigation import (
     InvestigationListResponse,
 )
 from app.services.ai_investigation import run_investigation_ai
+from app.services.outbound.dispatcher import trigger_post_analysis_outbound
 from app.services.analysis.orchestrator import (
     create_investigation_records,
     create_queued_investigation_records,
@@ -251,6 +252,7 @@ async def create_investigation(
     )
     db.commit()
     db.refresh(investigation)
+    trigger_post_analysis_outbound(db, investigation)
     return investigation
 
 

@@ -17,10 +17,13 @@ from app.db.session import get_db
 from app.db.tenant import TenantRepository
 from app.models.analysis import Evidence
 from app.models.investigation import Investigation
-from app.models.outbound import OutboundDeliveryLog, OutboundIntegration
+from app.models.outbound import AnalystFeedback, OutboundDeliveryLog, OutboundIntegration
 from app.schemas.outbound import (
     DeliveryLogListResponse,
     DeliveryLogResponse,
+    FeedbackCreateRequest,
+    FeedbackListResponse,
+    FeedbackResponse,
     OutboundDispatchRequest,
     OutboundDispatchResponse,
     OutboundIntegrationCreateRequest,
@@ -33,6 +36,11 @@ from app.services.connectors.base import validate_connector_endpoint
 from app.services.connectors.secrets import (
     seal_outbound_credentials,
     unseal_outbound_credentials,
+)
+from app.services.outbound.defang import (
+    bounded_risk_score,
+    resolve_model_version,
+    sanitize_single_line,
 )
 from app.services.outbound.dispatcher import (
     dispatch_for_integration,
@@ -481,3 +489,159 @@ def export_siem_events(
         .all()
     )
     return _render_siem_response(investigations, export_format=format, filename_stem="siem-events")
+
+
+def _summarize_feedback(rows: list[AnalystFeedback]) -> dict[str, int]:
+    counts = {"correct": 0, "false_positive": 0, "false_negative": 0}
+    for row in rows:
+        if row.label in counts:
+            counts[row.label] += 1
+    return counts
+
+
+@router.post(
+    "/api/v1/investigations/{investigation_id}/feedback",
+    response_model=FeedbackResponse,
+)
+def record_investigation_feedback(
+    investigation_id: str,
+    request: Request,
+    response: Response,
+    payload: FeedbackCreateRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:analyze")),
+):
+    """Record or update ground-truth analyst verdict feedback with model and score provenance."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    inv = repo.get_investigation_or_404(investigation_id)
+
+    clean_reason = sanitize_single_line(payload.reason, max_len=1000) if payload.reason else None
+    reason_val = clean_reason or None
+    model_ver = resolve_model_version(inv)
+    score_ver = sanitize_single_line(inv.score_version, max_len=32) or "2026.10"
+    score_val = bounded_risk_score(inv.risk_score)
+    verdict_val = sanitize_single_line(inv.verdict, max_len=32).lower() or "unknown"
+
+    actor_name = sanitize_single_line(user.key_name or user.user_id or "analyst", max_len=128) or "analyst"
+
+    existing = (
+        repo.query_feedback()
+        .filter(
+            AnalystFeedback.investigation_id == inv.id,
+            AnalystFeedback.actor_name == actor_name,
+        )
+        .first()
+    )
+    if existing is not None:
+        existing.label = payload.label
+        existing.reason = reason_val
+        existing.user_id = user.user_id
+        existing.verdict_at_feedback = verdict_val
+        existing.risk_score_at_feedback = score_val
+        existing.model_version = model_ver
+        existing.score_version = score_ver
+        feedback_row = existing
+        response.status_code = status.HTTP_200_OK
+    else:
+        feedback_row = AnalystFeedback(
+            id=str(uuid.uuid4()),
+            tenant_id=user.tenant_id,
+            investigation_id=inv.id,
+            user_id=user.user_id,
+            actor_name=actor_name,
+            label=payload.label,
+            reason=reason_val,
+            verdict_at_feedback=verdict_val,
+            risk_score_at_feedback=score_val,
+            model_version=model_ver,
+            score_version=score_ver,
+        )
+        db.add(feedback_row)
+        response.status_code = status.HTTP_201_CREATED
+
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="investigation.feedback_recorded",
+        resource_type="investigation",
+        resource_id=inv.id,
+        actor=user,
+        request=request,
+        details={
+            "label": payload.label,
+            "verdict_at_feedback": verdict_val,
+            "risk_score_at_feedback": score_val,
+            "model_version": model_ver,
+            "score_version": score_ver,
+        },
+    )
+    db.commit()
+    db.refresh(feedback_row)
+    return feedback_row
+
+
+@router.get(
+    "/api/v1/investigations/{investigation_id}/feedback",
+    response_model=FeedbackListResponse,
+)
+def list_investigation_feedback(
+    investigation_id: str,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:read")),
+):
+    """List tenant-scoped analyst feedback entries for one investigation."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    inv = repo.get_investigation_or_404(investigation_id)
+    all_rows = (
+        repo.query_feedback()
+        .filter(AnalystFeedback.investigation_id == inv.id)
+        .order_by(AnalystFeedback.updated_at.desc(), AnalystFeedback.id.desc())
+        .all()
+    )
+    sliced = all_rows[skip : skip + limit]
+    return FeedbackListResponse(
+        items=[FeedbackResponse.model_validate(r) for r in sliced],
+        total=len(all_rows),
+        skip=skip,
+        limit=limit,
+        summary=_summarize_feedback(all_rows),
+    )
+
+
+@router.get("/api/v1/feedback", response_model=FeedbackListResponse)
+def list_tenant_feedback(
+    label: Literal["correct", "false_positive", "false_negative"] | None = Query(default=None),
+    model_version: str | None = Query(default=None),
+    score_version: str | None = Query(default=None),
+    verdict: str | None = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:read")),
+):
+    """Query ground-truth analyst feedback across a tenant for detection benchmarking."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    query = repo.query_feedback()
+    if label is not None:
+        query = query.filter(AnalystFeedback.label == label)
+    if model_version is not None:
+        query = query.filter(AnalystFeedback.model_version == model_version)
+    if score_version is not None:
+        query = query.filter(AnalystFeedback.score_version == score_version)
+    if verdict is not None:
+        query = query.filter(AnalystFeedback.verdict_at_feedback == verdict.strip().lower())
+
+    all_rows = query.order_by(AnalystFeedback.created_at.desc(), AnalystFeedback.id.desc()).all()
+    sliced = all_rows[skip : skip + limit]
+    return FeedbackListResponse(
+        items=[FeedbackResponse.model_validate(r) for r in sliced],
+        total=len(all_rows),
+        skip=skip,
+        limit=limit,
+        summary=_summarize_feedback(all_rows),
+    )

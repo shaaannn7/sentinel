@@ -53,6 +53,14 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Phishing Intake & Safe Acknowledgment** | Bounded `message/rfc822` & inline-forward extraction keeping original headers intact, constant-time HMAC `X-Sentinel-Signature` / intake-token verification, and fixed non-reflecting acknowledgment messages never echoing untrusted bodies or URLs. | `apps/api/app/services/connectors/phishing_intake.py`, `app/tests/test_phishing_intake_connector.py` |
 | **M365, Gmail & TLS IMAP Hardening** | HTTPS allowlisted provider endpoints + same-origin Graph `@odata.deltaLink`/`nextLink` check (SSRF/bearer-exfil protection), Graph `clientState` + safe regex `validationToken`, Gmail RS256 Service Account JWT (`gmail.readonly` minimal scope), mandatory TLSv1.2+ certificate-verified IMAP (`EXAMINE readonly` + `BODY.PEEK[]`), and secret-redacted `last_error` summaries. | `apps/api/app/services/connectors/{m365_graph,gmail,imap}.py`, `app/tests/test_{m365,gmail,imap}_connector.py` |
 
+## Implemented Phase 6 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **Feature-Gated Outbound & Sealed Secrets** | `OUTBOUND_INTEGRATIONS_ENABLED=false` fail-closed default (`503`), `validate_runtime_security()` demanding `CREDENTIALS_MASTER_KEY`, AES-256-GCM credential sealing & atomic rotation (`rotate_tenant_keys`), masked `credentials_masked` display, `OUTBOUND_TENANT_TABLES` RLS (`20261207_outbound`), and `integrations:read`/`integrations:manage` RBAC. | `apps/api/app/models/outbound.py`, `apps/api/app/services/connectors/secrets.py`, `apps/api/alembic/versions/20261207_0005_outbound_and_feedback.py`, `app/tests/test_outbound_foundation.py` |
+| **Defanged Alerts, Signed Webhooks & SSRF Gate** | No raw email bodies or live clickable malicious links (`defang.py`), SSRF-validated outbound destinations (`validate_connector_endpoint`), `t=<ts>,v1=<hex>` HMAC-SHA256 `schema_version: "1.0"` webhooks with jittered retries and `OutboundDeliveryLog`, plus idempotent Jira (`PUT`) / ServiceNow (`PATCH`) ticket references (`external_reference`). | `apps/api/app/services/outbound/{defang,chat,webhooks,ticketing,http_client}.py`, `app/tests/test_{outbound_notifications_webhooks,ticketing_integrations}.py` |
+| **SIEM Escaping & Feedback Provenance** | Strict ArcSight CEF delimiter/newline escaping (`\`, `\|`, `\=`), OASIS STIX 2.1 pattern literal escaping, bodyless Splunk/Sentinel JSONL exports (`investigations:read`), and tenant-isolated `AnalystFeedback` upserts bound to `model_version` and `score_version`. | `apps/api/app/services/outbound/siem.py`, `apps/api/app/api/routes/outbound.py`, `app/tests/test_{siem_exports,analyst_feedback_and_dispatch}.py` |
+
 ## STRIDE Summary
 
 | Threat | Control |

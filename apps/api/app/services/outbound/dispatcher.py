@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import logging
 import uuid
 
 from sqlalchemy.orm import Session
+
+from app.core.config import settings
 
 from app.db.tenant import TenantRepository
 from app.models.investigation import Investigation
@@ -161,3 +164,31 @@ def dispatch_investigation_events(
             )
         )
     return logs
+
+
+_OUTBOUND_LOGGER = logging.getLogger(__name__)
+
+
+def trigger_post_analysis_outbound(db: Session, inv: Investigation) -> list[OutboundDeliveryLog]:
+    """Best-effort post-analysis outbound dispatch hook executed after an investigation commits."""
+    if not settings.OUTBOUND_INTEGRATIONS_ENABLED:
+        return []
+    if inv.status not in {"completed", "partial"}:
+        return []
+    try:
+        logs = dispatch_investigation_events(
+            db,
+            inv=inv,
+            event_type="investigation.completed",
+        )
+        if logs:
+            db.commit()
+        return logs
+    except Exception as exc:
+        db.rollback()
+        _OUTBOUND_LOGGER.warning(
+            "post_analysis_outbound_dispatch_failed investigation_id=%s err=%s",
+            inv.id,
+            type(exc).__name__,
+        )
+        return []

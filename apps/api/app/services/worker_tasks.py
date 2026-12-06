@@ -264,6 +264,9 @@ def execute_investigation_pipeline(
             transition_investigation_status(inv, InvestigationStatus.COMPLETED, request_id=request_id)
 
         db.commit()
+        from app.services.outbound.dispatcher import trigger_post_analysis_outbound
+
+        trigger_post_analysis_outbound(db, inv)
         return {"status": inv.status, "investigation_id": inv.id}
 
     except ValueError as non_retryable_exc:
