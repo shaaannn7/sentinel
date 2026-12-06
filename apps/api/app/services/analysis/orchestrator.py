@@ -149,7 +149,7 @@ def _persist(db: Session, investigation_id: str, evidence_items, findings, timel
             continue
         db.add(Finding(tenant_id=effective_tenant_id, investigation_id=investigation_id, severity=draft.severity, category=draft.category,
                        title=draft.title, description=draft.description, confidence=draft.confidence,
-                       evidence_refs=refs, source=draft.source, points=draft.points))
+                       evidence_refs=refs, source=draft.source, rule_id=draft.rule_id, points=draft.points))
     for item in timeline:
         db.add(TimelineEvent(tenant_id=effective_tenant_id, investigation_id=investigation_id, timestamp=item.timestamp, event_type=item.event_type,
                              title=item.title, description=item.description, source=item.source, time_kind=item.time_kind))

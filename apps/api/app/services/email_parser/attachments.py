@@ -9,6 +9,7 @@ import zipfile
 import zlib
 from email.message import Message
 
+from app.services.email_parser.body import detect_html_smuggling_cues
 from app.services.email_parser.models import Attachment
 
 
@@ -161,6 +162,12 @@ def extract_attachments(
                 max_ratio=max_decompression_ratio,
             )
             suspicious = ext in _SUSPICIOUS_EXT or magic in {"PE", "ELF", "DOS", "SCRIPT", "SVG", "HTML"}
+            smuggling_cues: list[str] = []
+            if ext in {"html", "htm", "svg"} or magic in {"HTML", "SVG"}:
+                decoded_head = payload[:262144].decode("utf-8", errors="ignore")
+                smuggling_cues = detect_html_smuggling_cues(decoded_head)
+                if smuggling_cues:
+                    suspicious = True
 
             out.append(Attachment(
                 filename=safe_name,
@@ -170,5 +177,6 @@ def extract_attachments(
                 extension=ext or None,
                 is_suspicious=suspicious,
                 magic_bytes=magic,
+                smuggling_indicators=smuggling_cues,
             ))
     return out

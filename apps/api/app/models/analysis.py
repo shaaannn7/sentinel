@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Float, DateTime, Text, ForeignKey, JSON
+from sqlalchemy import String, Integer, DateTime, Text, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 from app.models.tenant import DEFAULT_TENANT_ID
@@ -37,6 +37,7 @@ class Finding(Base):
     confidence: Mapped[str] = mapped_column(String(16), default="MEDIUM", nullable=False)
     evidence_refs: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     source: Mapped[str] = mapped_column(String(128), nullable=False)
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 

@@ -1,13 +1,19 @@
 """Static attachment metadata checks. Attachments are never executed or unpacked."""
 
-import os
-from app.services.email_parser.models import ParsedEmail
-from app.services.analysis.models import AnalyzerResult, EvidenceItem, FindingDraft
 from app.services.analysis.evidence import evidence
+from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.email_parser.models import ParsedEmail
+from app.services.scoring.rules import make_finding
 
 EXECUTABLE = {"exe", "com", "bat", "cmd", "dll", "msi", "scr", "vbs", "js", "jse", "wsf", "ps1", "jar", "hta", "lnk"}
-MIME_EXT = {"pdf": {"application/pdf"}, "png": {"image/png"}, "jpg": {"image/jpeg"}, "jpeg": {"image/jpeg"},
-            "zip": {"application/zip", "application/x-zip-compressed"}, "exe": {"application/octet-stream", "application/x-msdownload"}}
+MIME_EXT = {
+    "pdf": {"application/pdf"},
+    "png": {"image/png"},
+    "jpg": {"image/jpeg"},
+    "jpeg": {"image/jpeg"},
+    "zip": {"application/zip", "application/x-zip-compressed"},
+    "exe": {"application/octet-stream", "application/x-msdownload"},
+}
 
 
 def analyze(parsed: ParsedEmail) -> AnalyzerResult:
@@ -16,25 +22,72 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
     for attachment in parsed.attachments:
         filename = attachment.filename.lower()
         ext = (attachment.extension or "").lower()
-        ev = evidence(EvidenceItem("ATTACHMENT", "attachment metadata", attachment.filename,
-                                   f"Observed attachment {attachment.filename} ({attachment.mime_type}, {attachment.size} bytes).",
-                                   {"sha256": attachment.sha256, "mime_type": attachment.mime_type, "magic_bytes": attachment.magic_bytes}))
-        hash_ev = evidence(EvidenceItem("ATTACHMENT", "SHA-256", attachment.sha256,
-                                        f"SHA-256 for attachment {attachment.filename}."))
+        ev = evidence(
+            EvidenceItem(
+                "ATTACHMENT",
+                "attachment metadata",
+                attachment.filename,
+                f"Observed attachment {attachment.filename} ({attachment.mime_type}, {attachment.size} bytes).",
+                {
+                    "sha256": attachment.sha256,
+                    "mime_type": attachment.mime_type,
+                    "magic_bytes": attachment.magic_bytes,
+                    "smuggling_indicators": list(getattr(attachment, "smuggling_indicators", []) or []),
+                },
+            )
+        )
+        hash_ev = evidence(
+            EvidenceItem(
+                "ATTACHMENT",
+                "SHA-256",
+                attachment.sha256,
+                f"SHA-256 for attachment {attachment.filename}.",
+            )
+        )
         result.evidence.extend([ev, hash_ev])
         if ext in EXECUTABLE:
-            result.findings.append(FindingDraft("HIGH", "ATTACHMENT", "Executable extension detected in attachment filename.",
-                f"The attachment filename ends with .{ext}; no execution was performed.", [ev], "attachments", 20, "HIGH"))
+            result.findings.append(
+                make_finding(
+                    "ATT-EXECUTABLE",
+                    [ev],
+                    "attachments",
+                    description_override=f"The attachment filename ends with .{ext}; no execution was performed.",
+                    confidence="HIGH",
+                )
+            )
         if filename.count(".") >= 2 and ext in EXECUTABLE:
-            result.findings.append(FindingDraft("MEDIUM", "ATTACHMENT", "Double extension observed in attachment filename.",
-                "The attachment uses multiple extensions, a common deceptive naming pattern.", [ev], "attachments", 15))
+            result.findings.append(make_finding("ATT-DOUBLE-EXT", [ev], "attachments"))
         expected = MIME_EXT.get(ext)
         if expected and attachment.mime_type not in expected:
-            result.findings.append(FindingDraft("MEDIUM", "ATTACHMENT", "Attachment extension and MIME type differ.",
-                f"The .{ext} extension does not match observed MIME type {attachment.mime_type}.", [ev], "attachments", 8))
+            result.findings.append(
+                make_finding(
+                    "ATT-MIME-MISMATCH",
+                    [ev],
+                    "attachments",
+                    description_override=f"The .{ext} extension does not match observed MIME type {attachment.mime_type}.",
+                )
+            )
         if not ext:
-            result.findings.append(FindingDraft("INFO", "ATTACHMENT", "Attachment has no file extension.",
-                "An attachment without an extension was observed.", [ev], "attachments", 1))
-        data.append({"filename": attachment.filename, "sha256": attachment.sha256, "mime_type": attachment.mime_type, "size": attachment.size})
+            result.findings.append(make_finding("ATT-NO-EXT", [ev], "attachments"))
+        smuggling = list(getattr(attachment, "smuggling_indicators", []) or [])
+        if smuggling:
+            result.findings.append(
+                make_finding(
+                    "ATT-HTML-SMUGGLED",
+                    [ev],
+                    "attachments",
+                    description_override=f"HTML smuggling payload cues detected in {attachment.filename}: {', '.join(smuggling)}.",
+                    confidence="HIGH",
+                )
+            )
+        data.append(
+            {
+                "filename": attachment.filename,
+                "sha256": attachment.sha256,
+                "mime_type": attachment.mime_type,
+                "size": attachment.size,
+                "smuggling_indicators": smuggling,
+            }
+        )
     result.data = {"attachments": data}
     return result

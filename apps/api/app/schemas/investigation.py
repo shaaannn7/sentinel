@@ -78,6 +78,7 @@ class FindingSchema(BaseModel):
     confidence: str
     evidence_refs: list[str] = []
     source: str
+    rule_id: Optional[str] = None
     points: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

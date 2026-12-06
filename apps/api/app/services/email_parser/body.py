@@ -167,3 +167,20 @@ def sanitize_html(html: str) -> str:
     parser.feed(html)
     parser.close()
     return "".join(parser.output)
+
+
+_HTML_SMUGGLING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("atob_decode", re.compile(r"(?i)\batob\s*\(")),
+    ("blob_constructor", re.compile(r"(?i)\bnew\s+Blob\s*\(")),
+    ("object_url", re.compile(r"(?i)URL\.createObjectURL\s*\(")),
+    ("ms_save_blob", re.compile(r"(?i)msSave(?:OrOpen)?Blob\s*\(")),
+    ("data_octet_stream", re.compile(r"(?i)data:application/(?:octet-stream|x-msdownload|zip)")),
+)
+
+
+def detect_html_smuggling_cues(raw_html: str) -> list[str]:
+    """Statically scan bounded HTML text for JavaScript payload smuggling primitives without execution."""
+    if not raw_html:
+        return []
+    sample = raw_html[:524288]
+    return [name for name, pat in _HTML_SMUGGLING_PATTERNS if pat.search(sample)]

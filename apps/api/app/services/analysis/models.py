@@ -25,6 +25,7 @@ class FindingDraft:
     source: str
     points: int = 0
     confidence: str = "MEDIUM"
+    rule_id: str | None = None
 
 
 @dataclass

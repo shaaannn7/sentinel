@@ -17,6 +17,7 @@ class Attachment(BaseModel):
     extension: Optional[str] = None
     is_suspicious: bool = False
     magic_bytes: Optional[str] = None
+    smuggling_indicators: list[str] = Field(default_factory=list)
 
 
 class Indicator(BaseModel):
@@ -57,3 +58,4 @@ class ParsedEmail(BaseModel):
     indicators: list[Indicator] = Field(default_factory=list)
     auth_results: list[AuthenticationResult] = Field(default_factory=list)
     hops: list[ReceivedHop] = Field(default_factory=list)
+    html_smuggling_cues: list[str] = Field(default_factory=list)

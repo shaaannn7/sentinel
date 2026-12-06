@@ -20,7 +20,12 @@ from app.services.email_parser.headers import (
     first_address,
     get_header,
 )
-from app.services.email_parser.body import extract_bodies, sanitize_html, strip_html
+from app.services.email_parser.body import (
+    detect_html_smuggling_cues,
+    extract_bodies,
+    sanitize_html,
+    strip_html,
+)
 from app.services.email_parser.urls import extract_urls, is_private_ip
 from app.services.email_parser.attachments import extract_attachments
 
@@ -130,19 +135,21 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
         max_parts=int(settings.MAX_EMAIL_PARTS),
         deadline=deadline,
     )
+    html_smuggling_cues = detect_html_smuggling_cues(html_body or "")
     if html_body:
         try:
             html_body = sanitize_html(html_body)
         except Exception:
             html_body = strip_html(html_body)
 
-    # 3. Extract indicators from bodies (bounded)
+    # 3. Extract indicators from bodies (bounded; preserve sanitized anchor href URLs)
     _check_deadline(deadline)
     max_urls = int(settings.MAX_URLS)
     max_indicators = int(settings.MAX_INDICATORS)
     header_text = "\n".join(header.value for header in headers)
     combined_text = (plain_body or "") + "\n" + strip_html(html_body or "") + "\n" + header_text
-    urls = extract_urls(combined_text)[:max_urls]
+    url_source_text = (plain_body or "") + "\n" + (html_body or "") + "\n" + header_text
+    urls = extract_urls(url_source_text)[:max_urls]
 
     indicators: list[Indicator] = []
     for url in urls:
@@ -226,4 +233,5 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
         indicators=indicators,
         auth_results=auth_results,
         hops=hops,
+        html_smuggling_cues=html_smuggling_cues,
     )

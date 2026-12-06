@@ -11,11 +11,16 @@ def classify_ip(value: str) -> str:
         address = ipaddress.ip_address(value)
     except ValueError:
         return "INVALID"
-    if address.is_loopback: return "LOOPBACK"
-    if address.is_link_local: return "LINK_LOCAL"
-    if address.is_multicast: return "MULTICAST"
-    if address.is_private: return "PRIVATE"
-    if address.is_reserved: return "RESERVED"
+    if address.is_loopback:
+        return "LOOPBACK"
+    if address.is_link_local:
+        return "LINK_LOCAL"
+    if address.is_multicast:
+        return "MULTICAST"
+    if address.is_private:
+        return "PRIVATE"
+    if address.is_reserved:
+        return "RESERVED"
     return "PUBLIC"
 
 

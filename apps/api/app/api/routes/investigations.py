@@ -42,6 +42,7 @@ from app.schemas.investigation import (
 )
 from app.services.ai_investigation import run_investigation_ai
 from app.services.outbound.dispatcher import trigger_post_analysis_outbound
+from app.services.scoring.rules import get_rule_rationale
 from app.services.analysis.orchestrator import (
     create_investigation_records,
     create_queued_investigation_records,
@@ -607,13 +608,25 @@ async def generate_investigation_report(
 
     findings_list: list[dict[str, Any]] = [
         {
+            "rule_id": getattr(f, "rule_id", None),
             "severity": f.severity,
             "category": f.category,
             "title": f.title,
             "description": f.description,
+            "rationale": get_rule_rationale(getattr(f, "rule_id", None)),
             "points": f.points,
         }
         for f in inv.findings
+    ]
+    rule_breakdown: list[dict[str, Any]] = [
+        {
+            "rule_id": f["rule_id"] or "UNSPECIFIED",
+            "category": f["category"],
+            "points": f["points"],
+            "title": f["title"],
+            "rationale": f["rationale"],
+        }
+        for f in findings_list
     ]
     indicators_list: list[dict[str, Any]] = [
         {
@@ -636,7 +649,9 @@ async def generate_investigation_report(
         "confidence": inv.confidence,
         "confidence_level": inv.confidence_level,
         "score_version": getattr(inv, "score_version", "2026.10"),
+        "needs_review": str(inv.verdict).lower() in {"suspicious", "inconclusive"},
         "score_breakdown": inv.score_breakdown,
+        "rule_breakdown": rule_breakdown,
         "summary": inv.summary,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
         "findings": findings_list,
@@ -658,10 +673,11 @@ async def generate_investigation_report(
     safe_score = f"{inv.risk_score:.1f}"
 
     findings_html = "".join(
-        f"<tr><td>{html.escape(str(f['severity']))}</td><td>{html.escape(str(f['category']))}</td>"
-        f"<td>{html.escape(str(f['title']))}</td><td>{html.escape(str(f['description']))}</td></tr>"
+        f"<tr><td><code>{html.escape(str(f.get('rule_id') or '-'))}</code></td>"
+        f"<td>{html.escape(str(f['severity']))}</td><td>{html.escape(str(f['category']))}</td>"
+        f"<td>{html.escape(str(f['title']))} (+{int(f['points'])})</td><td>{html.escape(str(f['description']))}</td></tr>"
         for f in findings_list
-    ) or "<tr><td colspan='4'>No findings detected.</td></tr>"
+    ) or "<tr><td colspan='5'>No findings detected.</td></tr>"
 
     indicators_html = "".join(
         f"<tr><td>{html.escape(str(i['type']))}</td><td><code>{html.escape(str(i['value']))}</code></td>"
@@ -692,7 +708,7 @@ async def generate_investigation_report(
   <p><strong>Sender:</strong> {safe_sender}</p>
   <h2>Key Findings</h2>
   <table>
-    <thead><tr><th>Severity</th><th>Category</th><th>Title</th><th>Description</th></tr></thead>
+    <thead><tr><th>Rule ID</th><th>Severity</th><th>Category</th><th>Title</th><th>Description</th></tr></thead>
     <tbody>{findings_html}</tbody>
   </table>
   <h2>Indicators of Compromise</h2>

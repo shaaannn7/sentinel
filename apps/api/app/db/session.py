@@ -52,8 +52,8 @@ def ensure_local_schema_for_engine(target_engine) -> None:
         connection.execute(
             text(
                 "INSERT OR IGNORE INTO organizations "
-                "(id, slug, name, store_raw_email, is_active, created_at, updated_at) "
-                "VALUES (:id, :slug, :name, 1, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                "(id, slug, name, store_raw_email, allow_third_party_ai, is_active, created_at, updated_at) "
+                "VALUES (:id, :slug, :name, 1, 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
             ),
             {
                 "id": DEFAULT_TENANT_ID,
@@ -103,6 +103,16 @@ def ensure_local_schema_for_engine(target_engine) -> None:
                 connection.execute(
                     text("ALTER TABLE api_keys ADD COLUMN created_by_user_id VARCHAR(36)")
                 )
+        if "organizations" in existing_tables:
+            org_cols = {c["name"] for c in inspector.get_columns("organizations")}
+            if "allow_third_party_ai" not in org_cols:
+                connection.execute(
+                    text("ALTER TABLE organizations ADD COLUMN allow_third_party_ai BOOLEAN NOT NULL DEFAULT 0")
+                )
+        if "findings" in existing_tables:
+            find_cols = {c["name"] for c in inspector.get_columns("findings")}
+            if "rule_id" not in find_cols:
+                connection.execute(text("ALTER TABLE findings ADD COLUMN rule_id VARCHAR(64)"))
 
     if any(
         tbl not in existing_tables
