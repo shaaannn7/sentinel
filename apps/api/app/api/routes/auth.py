@@ -7,8 +7,10 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.auth import AuthUser, generate_api_key, require_admin
+from app.core.auth import ROLE_LEVELS, AuthUser, generate_api_key
+from app.core.permissions import require_permission
 from app.db.session import get_db
+from app.db.tenant import TenantRepository
 from app.models.api_key import ApiKeyRecord
 from app.schemas.auth import (
     ApiKeyCreatedResponse,
@@ -23,8 +25,21 @@ router = APIRouter(
 )
 
 
+def _ensure_non_escalating_role(actor: AuthUser, target_role: str) -> None:
+    actor_level = ROLE_LEVELS.get(actor.role, 0)
+    target_level = ROLE_LEVELS.get(target_role, 999)
+    if target_level > actor_level:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Cannot issue or rotate a key with higher privilege ({target_role}) than caller ({actor.role})",
+        )
+
+
 def _create_key_record(
     db: Session,
+    *,
+    tenant_id: str,
+    created_by_user_id: str | None,
     name: str,
     role: str,
     expires_in_days: int | None = None,
@@ -36,6 +51,8 @@ def _create_key_record(
         else None
     )
     record = ApiKeyRecord(
+        tenant_id=tenant_id,
+        created_by_user_id=created_by_user_id,
         name=name.strip(),
         role=role,
         key_prefix=key_prefix,
@@ -53,10 +70,11 @@ def list_api_keys(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
-    _user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_permission("keys:manage")),
 ) -> ApiKeyListResponse:
-    """List API key metadata (hashes and secrets are never returned)."""
-    query = db.query(ApiKeyRecord)
+    """List tenant-scoped API key metadata (hashes and secrets are never returned)."""
+    repo = TenantRepository(db, user.tenant_id)
+    query = repo.query_api_keys()
     total = query.count()
     items = (
         query.order_by(ApiKeyRecord.created_at.desc(), ApiKeyRecord.id.asc())
@@ -74,11 +92,16 @@ def list_api_keys(
 def create_api_key(
     payload: ApiKeyCreateRequest,
     db: Session = Depends(get_db),
-    _user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_permission("keys:manage")),
 ) -> ApiKeyCreatedResponse:
-    """Issue a new hashed API key; the raw secret is returned exactly once."""
+    """Issue a new tenant-scoped hashed API key; the raw secret is returned once."""
+    _ensure_non_escalating_role(user, payload.role)
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
     record, raw_key = _create_key_record(
         db,
+        tenant_id=user.tenant_id,
+        created_by_user_id=user.user_id,
         name=payload.name,
         role=payload.role,
         expires_in_days=payload.expires_in_days,
@@ -93,12 +116,12 @@ def create_api_key(
 def rotate_api_key(
     key_id: str,
     db: Session = Depends(get_db),
-    _user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_permission("keys:manage")),
 ) -> ApiKeyCreatedResponse:
-    """Atomically issue a replacement key and revoke the previous key."""
-    existing = db.get(ApiKeyRecord, key_id)
-    if not existing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
+    """Atomically issue a replacement key inside the caller's tenant and revoke the old key."""
+    repo = TenantRepository(db, user.tenant_id)
+    existing = repo.get_api_key_or_404(key_id)
+    _ensure_non_escalating_role(user, existing.role)
     if not existing.is_active:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot rotate an already revoked key")
 
@@ -111,6 +134,8 @@ def rotate_api_key(
 
     replacement, raw_key = _create_key_record(
         db,
+        tenant_id=existing.tenant_id,
+        created_by_user_id=user.user_id,
         name=existing.name,
         role=existing.role,
         expires_in_days=remaining_days,
@@ -129,12 +154,12 @@ def rotate_api_key(
 def revoke_api_key(
     key_id: str,
     db: Session = Depends(get_db),
-    _user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_permission("keys:manage")),
 ) -> ApiKeySummary:
-    """Revoke an API key immediately."""
-    existing = db.get(ApiKeyRecord, key_id)
-    if not existing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
+    """Revoke a tenant-scoped API key immediately."""
+    repo = TenantRepository(db, user.tenant_id)
+    existing = repo.get_api_key_or_404(key_id)
+    _ensure_non_escalating_role(user, existing.role)
     if existing.is_active:
         existing.is_active = False
         existing.revoked_at = datetime.now(timezone.utc)

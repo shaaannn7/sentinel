@@ -6,7 +6,7 @@ import hashlib
 import html
 import logging
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import (
     APIRouter,
@@ -15,17 +15,17 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
-    Response,
     UploadFile,
-    status,
 )
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.orm import Session
 
-from app.core.auth import AuthUser, require_analyst, require_viewer
+from app.core.auth import AuthUser
 from app.core.config import settings
 from app.core.limiter import limiter
+from app.core.permissions import require_permission
 from app.db.session import get_db
+from app.db.tenant import TenantRepository
 from app.models.ai_audit import AIAudit
 from app.models.investigation import Investigation
 from app.models.tenant import DEFAULT_TENANT_ID
@@ -46,14 +46,13 @@ router = APIRouter(
 logger = logging.getLogger(__name__)
 
 
-def get_investigation_or_404(db: Session, investigation_id: str) -> Investigation:
-    """Get investigation by id or external_id, raise 404 if not found."""
-    inv = db.query(Investigation).filter(
-        (Investigation.id == investigation_id) | (Investigation.external_id == investigation_id.upper())
-    ).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Investigation not found")
-    return inv
+def get_investigation_or_404(
+    db: Session,
+    investigation_id: str,
+    tenant_id: str = DEFAULT_TENANT_ID,
+) -> Investigation:
+    """Get tenant-scoped investigation by id or external_id, raise 404 if not found."""
+    return TenantRepository(db, tenant_id).get_investigation_or_404(investigation_id)
 
 
 @router.post("", response_model=InvestigationDetailResponse)
@@ -62,9 +61,12 @@ async def create_investigation(
     request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_analyst),
+    user: AuthUser = Depends(require_permission("investigations:create")),
 ):
     """Upload a .eml file, parse it deterministically, store the artifact, and persist the investigation."""
+    repo = TenantRepository(db, user.tenant_id)
+    org = repo.require_active_organization()
+
     if not file.filename or not file.filename.lower().endswith(".eml"):
         raise HTTPException(status_code=400, detail="Only .eml files are accepted")
 
@@ -86,20 +88,20 @@ async def create_investigation(
     # 1. Parse before persistence so malformed uploads do not leave orphaned artifacts.
     try:
         parsed = parse_email(contents, max_mime_depth=settings.MAX_MIME_DEPTH)
-    except Exception:
+    except Exception as exc:
         logger.exception("email_parse_failed request_id=%s", request.state.request_id)
         raise HTTPException(
             status_code=400,
             detail="Unable to parse the email artifact",
             headers={"X-Request-ID": request.state.request_id},
-        )
+        ) from exc
 
     # 2. Safely store artifact (if enabled) and get SHA-256 + path
     try:
-        if settings.STORE_RAW_EMAIL:
+        if settings.STORE_RAW_EMAIL and org.store_raw_email:
             from app import main as app_main
             file_path, sha256, file_size = app_main.storage.store(
-                file.filename, contents, tenant_id=DEFAULT_TENANT_ID
+                file.filename, contents, tenant_id=user.tenant_id
             )
         else:
             file_path = ""
@@ -107,13 +109,13 @@ async def create_investigation(
             file_size = len(contents)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
         logger.exception("artifact_storage_failed request_id=%s", request.state.request_id)
         raise HTTPException(
             status_code=500,
             detail="Unable to store the email artifact",
             headers={"X-Request-ID": request.state.request_id},
-        )
+        ) from exc
 
     # 3. Create database records with unique, unguessable identifiers
     inv_id = str(uuid.uuid4())
@@ -130,7 +132,7 @@ async def create_investigation(
         file_size=file_size,
         sha256=sha256,
         parsed=parsed,
-        tenant_id=DEFAULT_TENANT_ID,
+        tenant_id=user.tenant_id,
     )
     _enrich_investigation_indicators(investigation)
     db.commit()
@@ -144,10 +146,10 @@ async def analyze_investigation(
     request: Request,
     investigation_id: str,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_analyst),
+    user: AuthUser = Depends(require_permission("investigations:analyze")),
 ):
     """Run (or rerun) deterministic analysis against the stored parsed artifact."""
-    investigation = get_investigation_or_404(db, investigation_id)
+    investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
     if not investigation.artifacts:
         raise HTTPException(status_code=409, detail="No email artifact available")
     artifact = investigation.artifacts[0]
@@ -156,18 +158,18 @@ async def analyze_investigation(
     try:
         with open(artifact.file_path, "rb") as handle:
             parsed = parse_email(handle.read(), max_mime_depth=settings.MAX_MIME_DEPTH)
-        run_deterministic_analysis(parsed, investigation_id=investigation.id, db=db)
+        run_deterministic_analysis(parsed, investigation_id=investigation.id, db=db, tenant_id=user.tenant_id)
         _enrich_investigation_indicators(investigation)
         db.commit()
         db.refresh(investigation)
         return investigation
-    except OSError:
+    except OSError as exc:
         logger.exception("artifact_unavailable investigation_id=%s request_id=%s", investigation_id, request.state.request_id)
         raise HTTPException(
             status_code=503,
             detail="The stored email artifact is unavailable",
             headers={"X-Request-ID": request.state.request_id},
-        )
+        ) from exc
 
 
 @router.post("/{investigation_id}/ai-analysis", response_model=InvestigationDetailResponse)
@@ -176,10 +178,10 @@ async def analyze_investigation_with_ai(
     request: Request,
     investigation_id: str,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_analyst),
+    user: AuthUser = Depends(require_permission("ai:run")),
 ):
     """Run optional bounded AI enrichment; deterministic results remain authoritative."""
-    investigation = get_investigation_or_404(db, investigation_id)
+    investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
     run_investigation_ai(db, investigation)
     db.commit()
     db.refresh(investigation)
@@ -190,12 +192,11 @@ async def analyze_investigation_with_ai(
 async def get_ai_reports(
     investigation_id: str,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_permission("investigations:read")),
 ):
     """Return validated AI audit outputs without exposing raw model text."""
-    investigation = get_investigation_or_404(db, investigation_id)
-    audits = db.query(AIAudit).filter(
-        AIAudit.investigation_id == investigation.id,
+    investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    audits = TenantRepository(db, user.tenant_id).query_ai_audits(investigation.id).filter(
         AIAudit.output.is_not(None),
     ).order_by(AIAudit.created_at.asc()).all()
     # Return the validated public shape only; AIAudit.raw_output can contain
@@ -212,10 +213,10 @@ async def enrich_indicators(
     request: Request,
     investigation_id: str,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_analyst),
+    user: AuthUser = Depends(require_permission("enrich:run")),
 ):
     """Enrich globally routable indicators using the configured provider boundary."""
-    investigation = get_investigation_or_404(db, investigation_id)
+    investigation = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
     results = _enrich_investigation_indicators(investigation)
     db.commit()
     return {"investigation_id": investigation.id, "results": results}
@@ -248,10 +249,10 @@ async def list_investigations(
     verdict: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_permission("investigations:read")),
 ):
     """List investigations with bounded pagination and filtering."""
-    query = db.query(Investigation)
+    query = TenantRepository(db, user.tenant_id).query_investigations()
     if verdict:
         query = query.filter(Investigation.verdict == verdict.lower())
     if status:
@@ -265,10 +266,10 @@ async def list_investigations(
 async def get_investigation(
     investigation_id: str,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_permission("investigations:read")),
 ):
     """Get full details of an investigation including artifacts, indicators, auth results, and hops."""
-    return get_investigation_or_404(db, investigation_id)
+    return get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
 
 
 @router.get("/{investigation_id}/report")
@@ -276,12 +277,32 @@ async def generate_investigation_report(
     investigation_id: str,
     format: str = Query(default="json", pattern="^(json|html)$"),
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_permission("investigations:read")),
 ):
     """Generate a clean, sanitized forensic report in JSON or isolated HTML."""
-    inv = get_investigation_or_404(db, investigation_id)
+    inv = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
 
-    report_data = {
+    findings_list: list[dict[str, Any]] = [
+        {
+            "severity": f.severity,
+            "category": f.category,
+            "title": f.title,
+            "description": f.description,
+            "points": f.points,
+        }
+        for f in inv.findings
+    ]
+    indicators_list: list[dict[str, Any]] = [
+        {
+            "type": i.type,
+            "value": i.normalized_value,
+            "threat_verdict": i.threat_verdict,
+            "reputation_score": i.reputation_score,
+            "is_private": i.is_private,
+        }
+        for i in inv.indicators
+    ]
+    report_data: dict[str, Any] = {
         "id": inv.id,
         "external_id": inv.external_id,
         "status": inv.status,
@@ -295,26 +316,8 @@ async def generate_investigation_report(
         "score_breakdown": inv.score_breakdown,
         "summary": inv.summary,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
-        "findings": [
-            {
-                "severity": f.severity,
-                "category": f.category,
-                "title": f.title,
-                "description": f.description,
-                "points": f.points,
-            }
-            for f in inv.findings
-        ],
-        "indicators": [
-            {
-                "type": i.type,
-                "value": i.normalized_value,
-                "threat_verdict": i.threat_verdict,
-                "reputation_score": i.reputation_score,
-                "is_private": i.is_private,
-            }
-            for i in inv.indicators
-        ],
+        "findings": findings_list,
+        "indicators": indicators_list,
         "authentication": [
             {"protocol": a.protocol, "result": a.result}
             for a in inv.auth_results
@@ -332,15 +335,15 @@ async def generate_investigation_report(
     safe_score = f"{inv.risk_score:.1f}"
 
     findings_html = "".join(
-        f"<tr><td>{html.escape(f['severity'])}</td><td>{html.escape(f['category'])}</td>"
-        f"<td>{html.escape(f['title'])}</td><td>{html.escape(f['description'])}</td></tr>"
-        for f in report_data["findings"]
+        f"<tr><td>{html.escape(str(f['severity']))}</td><td>{html.escape(str(f['category']))}</td>"
+        f"<td>{html.escape(str(f['title']))}</td><td>{html.escape(str(f['description']))}</td></tr>"
+        for f in findings_list
     ) or "<tr><td colspan='4'>No findings detected.</td></tr>"
 
     indicators_html = "".join(
-        f"<tr><td>{html.escape(i['type'])}</td><td><code>{html.escape(i['value'])}</code></td>"
-        f"<td>{html.escape(i['threat_verdict'])}</td></tr>"
-        for i in report_data["indicators"][:50]
+        f"<tr><td>{html.escape(str(i['type']))}</td><td><code>{html.escape(str(i['value']))}</code></td>"
+        f"<td>{html.escape(str(i['threat_verdict']))}</td></tr>"
+        for i in indicators_list[:50]
     ) or "<tr><td colspan='3'>No indicators found.</td></tr>"
 
     html_content = f"""<!DOCTYPE html>

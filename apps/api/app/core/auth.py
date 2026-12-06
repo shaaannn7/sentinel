@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.tenant import DEFAULT_TENANT_ID, Organization
 
-UserRole = Literal["viewer", "analyst", "admin"]
-ROLE_LEVELS: dict[UserRole, int] = {
+UserRole = Literal["viewer", "analyst", "admin", "owner"]
+ROLE_LEVELS: dict[str, int] = {
     "viewer": 1,
     "analyst": 2,
     "admin": 3,
+    "owner": 4,
 }
 
 
@@ -30,10 +32,23 @@ class AuthUser:
     key_name: str
     is_authenticated: bool
     key_id: Optional[str] = None
+    tenant_id: str = DEFAULT_TENANT_ID
+    user_id: Optional[str] = None
+    actor_type: Literal["api_key", "user", "system"] = "api_key"
 
     def has_role(self, required_role: UserRole) -> bool:
         """Check if current user's role satisfies or exceeds required_role."""
         return ROLE_LEVELS.get(self.role, 0) >= ROLE_LEVELS.get(required_role, 0)
+
+
+def _normalize_role(raw_role: str) -> UserRole:
+    if raw_role == "owner":
+        return "owner"
+    if raw_role == "admin":
+        return "admin"
+    if raw_role == "analyst":
+        return "analyst"
+    return "viewer"
 
 
 def hash_api_key(raw_key: str, salt: str | None = None) -> str:
@@ -131,8 +146,24 @@ def _authenticate_db_key(db: Session, provided_key: str) -> Optional[AuthUser]:
             if exp <= now:
                 continue
         if verify_api_key(provided_key, row.key_hash):
-            role: UserRole = row.role if row.role in ROLE_LEVELS else "viewer"
-            return AuthUser(role=role, key_name=row.name, is_authenticated=True, key_id=row.id)
+            org = db.get(Organization, row.tenant_id)
+            if org is not None and not org.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Organization is inactive or unavailable",
+                )
+            if org is None and row.tenant_id != DEFAULT_TENANT_ID:
+                continue
+            role = _normalize_role(row.role)
+            return AuthUser(
+                role=role,
+                key_name=row.name,
+                is_authenticated=True,
+                key_id=row.id,
+                tenant_id=row.tenant_id,
+                user_id=row.created_by_user_id,
+                actor_type="api_key",
+            )
     return None
 
 
@@ -148,7 +179,13 @@ def get_current_user(
     if provided_key:
         for role, key_name, key_hash in env_entries:
             if verify_api_key(provided_key, key_hash):
-                return AuthUser(role=role, key_name=key_name, is_authenticated=True)
+                return AuthUser(
+                    role=role,
+                    key_name=key_name,
+                    is_authenticated=True,
+                    tenant_id=DEFAULT_TENANT_ID,
+                    actor_type="api_key",
+                )
 
         db_user = _authenticate_db_key(db, provided_key)
         if db_user is not None:
@@ -168,7 +205,13 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return AuthUser(role="analyst", key_name="demo-unauthenticated", is_authenticated=False)
+    return AuthUser(
+        role="analyst",
+        key_name="demo-unauthenticated",
+        is_authenticated=False,
+        tenant_id=DEFAULT_TENANT_ID,
+        actor_type="system",
+    )
 
 
 def require_role(min_role: UserRole):
@@ -188,11 +231,13 @@ def require_role(min_role: UserRole):
 require_viewer = require_role("viewer")
 require_analyst = require_role("analyst")
 require_admin = require_role("admin")
+require_owner = require_role("owner")
 require_api_key = get_current_user
 
 
 __all__ = [
     "AuthUser",
+    "ROLE_LEVELS",
     "UserRole",
     "generate_api_key",
     "get_current_user",
@@ -200,6 +245,7 @@ __all__ = [
     "require_admin",
     "require_analyst",
     "require_api_key",
+    "require_owner",
     "require_role",
     "require_viewer",
     "verify_api_key",

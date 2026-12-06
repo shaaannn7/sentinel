@@ -9,7 +9,6 @@ Exposes REST endpoints for the Sentinel Brain v2:
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -19,9 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.core.auth import require_viewer, require_admin, AuthUser
+from app.core.auth import AuthUser
 from app.core.config import settings
 from app.core.limiter import limiter
+from app.core.permissions import require_permission
 from app.brain.orchestrator import Brain
 from app.brain.explainer import explain
 from app.services.email_parser.parser import parse_email
@@ -36,9 +36,8 @@ router = APIRouter(
 
 
 @router.get("/status")
-def get_brain_status(user: AuthUser = Depends(require_viewer)) -> Dict[str, Any]:
+def get_brain_status(user: AuthUser = Depends(require_permission("brain:read"))) -> Dict[str, Any]:
     """Return model performance metrics, ensemble weights, and threat memory stats."""
-    from app import main as app_main
     from app.brain.ml.classifier import BrainClassifier
     from app.brain.memory.store import MemoryStore
 
@@ -91,12 +90,12 @@ def explain_investigation(
     investigation_id: str,
     top_n: int = 10,
     db: Session = Depends(get_db),
-    user: AuthUser = Depends(require_viewer),
+    user: AuthUser = Depends(require_permission("brain:read")),
 ) -> Dict[str, Any]:
     """Explain why the brain gave a specific verdict to an investigation."""
     from app import main as app_main
 
-    inv = get_investigation_or_404(db, investigation_id)
+    inv = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
 
     # Resolve stored artifact path safely
     artifact_path = None
@@ -154,9 +153,12 @@ def explain_investigation(
             ],
             "raw_proba": report.raw_proba,
         }
-    except Exception:
+    except Exception as exc:
         logger.exception("investigation_explanation_failed investigation_id=%s", investigation_id)
-        raise HTTPException(status_code=500, detail="Unable to generate the investigation explanation")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate the investigation explanation",
+        ) from exc
 
 
 @router.post("/retrain")
@@ -164,7 +166,7 @@ def explain_investigation(
 def trigger_retrain(
     request: Request,
     background_tasks: BackgroundTasks,
-    user: AuthUser = Depends(require_admin),
+    user: AuthUser = Depends(require_permission("brain:retrain")),
 ) -> Dict[str, Any]:
     """Trigger background model retraining on real + synthetic data."""
     from app.core.logging import reset_request_id, set_request_id

@@ -10,12 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ApiKeyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    role: Literal["viewer", "analyst", "admin"] = "analyst"
+    role: Literal["viewer", "analyst", "admin", "owner"] = "analyst"
     expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
 
 
 class ApiKeySummary(BaseModel):
     id: str
+    tenant_id: str
     name: str
     role: str
     key_prefix: str
