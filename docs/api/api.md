@@ -29,14 +29,15 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 | `GET` | `/api/v1/investigations/{id}/events` | viewer | Authenticated, tenant-scoped SSE (`text/event-stream`) emitting compact progress/status JSON until terminal state (`completed`/`partial`/`failed`) with bounded heartbeats and stream timeout. |
 | `POST` | `/api/v1/investigations/{id}/requeue` | analyst | Safely requeue a `failed` or `partial` investigation into Redis/RQ (`409` if already active/completed). |
 | `POST` | `/api/v1/investigations/{id}/analyze` | analyst | Deterministic rerun on stored `.eml` artifact (`202` queued in Redis mode or `200` inline). |
-| `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment (circuit breaker + bounded retries; explicit unavailable state if unconfigured). |
+| `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment; returns `403` if external LLM transfer is requested while tenant `allow_third_party_ai=false` (default). |
 | `GET` | `/api/v1/investigations/{id}/ai-reports` | viewer | Public validated AI audit outputs (excludes raw provider prompt/response payloads). |
 | `POST` | `/api/v1/investigations/{id}/enrich` | analyst | Threat-intel enrichment with private/internal SSRF safety gates, TTL cache, jittered backoff, and circuit breaker (`503 Retry-After` when open). |
-| `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON or CSP-sandboxed sanitized HTML (audited). |
+| `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON (`findings[].rule_id`, `rationale`, `rule_breakdown`, `needs_review`) or CSP-sandboxed sanitized HTML (audited). |
 | `DELETE` | `/api/v1/investigations/{id}` | admin | Delete investigation, cascaded child rows, and stored `.eml` bytes on disk (audited). |
 | `GET` | `/api/v1/jobs/status` | viewer | Tenant queue depth, inflight count, per-provider (`threat_intel`, `llm`) circuit breaker states, and indicator cache stats. |
 | `GET` | `/api/v1/jobs/dlq` | admin | Tenant-scoped list of failed/DLQ investigations (`error_class`, `error_message`, `attempt_count`, `dlq_at`). |
-| `GET` | `/api/v1/brain/status` | viewer | Verified `skops` model metadata (`model_version`, `model_sha256`), ensemble weights, and runtime threat memory stats. |
+| `GET` | `/api/v1/brain/status` | viewer | Verified `skops` model metadata (`model_version`, `model_sha256`), calibrated ensemble weights (`0.25/0.65/0.10`), and runtime threat memory stats. |
+| `GET` | `/api/v1/brain/drift` | viewer | Tenant-scoped score distribution shift (`mean`, `p50`, `p90`, `window_mean_shift`) and `AnalystFeedback` disagreement drift alerts. |
 | `GET` | `/api/v1/brain/explain/{id}` | viewer | Top feature attributions and rule signals for stored investigation artifact (`404` if `STORE_RAW_EMAIL=false` skipped disk retention). |
 | `POST` | `/api/v1/brain/retrain` | admin | Schedules background model training job carrying caller `request_id` (audited). |
 | `POST` | `/api/v1/auth/keys` | admin | Create a tenant-scoped salted SHA-256 API key (`role <= caller role`); plaintext secret returned once (audited). |
@@ -57,8 +58,8 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 | `DELETE` | `/api/v1/users/{user_id}` | admin | Remove membership from organization (sole-owner protected). |
 | `GET` | `/api/v1/audit-logs` | admin | Paginated append-only tenant audit logs (`action`, `actor_id`, `resource_type`, `start_date`, `end_date`). |
 | `GET` | `/api/v1/audit-logs/export?format=jsonl\|csv` | admin | Export filtered tenant audit logs as JSONL or formula-safe CSV. |
-| `GET` | `/api/v1/tenant/settings` | admin | View tenant `store_raw_email`, `retention_days`, and effective storage policy. |
-| `PATCH` | `/api/v1/tenant/settings` | admin | Update per-tenant `store_raw_email` (global `STORE_RAW_EMAIL=false` still fails closed) and `retention_days`. |
+| `GET` | `/api/v1/tenant/settings` | admin | View tenant `store_raw_email`, `retention_days`, `allow_third_party_ai` (default `false`), and effective storage policy. |
+| `PATCH` | `/api/v1/tenant/settings` | admin | Update per-tenant `store_raw_email`, `retention_days`, and `allow_third_party_ai` opt-in switch (audited). |
 | `POST` | `/api/v1/tenant/purge-expired` | admin | Purge investigations older than `retention_days` plus stored `.eml` artifacts. |
 | `DELETE` | `/api/v1/tenant` | owner | Permanently offboard organization, all DB rows, and stored artifacts (`?confirm_default=true` required for default org). |
 | `POST` | `/api/v1/connectors` | admin | Create read-only tenant mail connector (`phishing_intake`, `m365`, `gmail`, `imap`) with AES-256-GCM envelope-encrypted secrets (`CONNECTORS_ENABLED=true`). |

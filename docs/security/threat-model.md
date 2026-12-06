@@ -61,6 +61,14 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Defanged Alerts, Signed Webhooks & SSRF Gate** | No raw email bodies or live clickable malicious links (`defang.py`), SSRF-validated outbound destinations (`validate_connector_endpoint`), `t=<ts>,v1=<hex>` HMAC-SHA256 `schema_version: "1.0"` webhooks with jittered retries and `OutboundDeliveryLog`, plus idempotent Jira (`PUT`) / ServiceNow (`PATCH`) ticket references (`external_reference`). | `apps/api/app/services/outbound/{defang,chat,webhooks,ticketing,http_client}.py`, `app/tests/test_{outbound_notifications_webhooks,ticketing_integrations}.py` |
 | **SIEM Escaping & Feedback Provenance** | Strict ArcSight CEF delimiter/newline escaping (`\`, `\|`, `\=`), OASIS STIX 2.1 pattern literal escaping, bodyless Splunk/Sentinel JSONL exports (`investigations:read`), and tenant-isolated `AnalystFeedback` upserts bound to `model_version` and `score_version`. | `apps/api/app/services/outbound/siem.py`, `apps/api/app/api/routes/outbound.py`, `app/tests/test_{siem_exports,analyst_feedback_and_dispatch}.py` |
 
+## Implemented Phase 7 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **Per-Tenant AI Egress Switch** | `Organization.allow_third_party_ai` defaults to `false` (`20261207_phase7`), refusing external LLM transfer (`403` in `/ai-analysis` and `blocked_by_policy` in `run_agent`) until explicitly opted in via `/api/v1/tenant/settings`. | `apps/api/app/models/tenant.py`, `apps/api/app/services/ai_investigation.py`, `app/tests/test_ai_policy_drift_llm_eval.py` |
+| **Static HTML Smuggling & Homoglyph Defenses** | Non-executing scan of `.html`/`.htm`/`.svg` attachments (`smuggling_indicators`) and raw HTML bodies (`atob`/`Blob`/`createObjectURL`), Unicode/punycode skeleton detection (`DOM-HOMOGLYPH`), and `<a href>` link mismatch checks (`URL-TEXT-MISMATCH`). | `apps/api/app/services/email_parser/{attachments,parser,body}.py`, `apps/api/app/services/analyzers/{domains,urls,attachments,content}/analyzer.py` |
+| **Transparent Rule Accountability & Drift** | Registered `RULE_CATALOG` (`rule_id`, weight, rationale) persisted on `findings.rule_id`, surfaced in JSON/HTML reports, paired with temporal score-shift and feedback-disagreement alerts (`GET /api/v1/brain/drift`). | `apps/api/app/services/scoring/rules.py`, `apps/api/app/eval/{drift,llm_eval,metrics}.py`, `docs/evaluation/README.md` |
+
 ## STRIDE Summary
 
 | Threat | Control |
