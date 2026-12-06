@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import DOMPurify from 'dompurify';
-import { ShieldCheck, Eye, FileText, AlertTriangle } from 'lucide-react';
+import { Eye, FileText, Lock, ShieldCheck } from 'lucide-react';
+import {
+  buildSandboxedEmailSrcDoc,
+  defangTextUrls,
+  sanitizeAndDefangHtml,
+} from '../lib/utils/security';
 
 interface SafeEmailBodyProps {
   htmlBody?: string;
@@ -12,36 +16,13 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
   const effectiveText = textBody || plainBody || '';
   const [viewMode, setViewMode] = useState<'html' | 'text'>(htmlBody ? 'html' : 'text');
 
-  const sanitizedHtml = useMemo(() => {
-    if (typeof window === 'undefined' || !htmlBody) {
-      return '';
-    }
-    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-      if ('target' in node) {
-        node.setAttribute('target', '_blank');
-        node.setAttribute('rel', 'noopener noreferrer nofollow');
-      }
-    });
-    const clean = DOMPurify.sanitize(htmlBody, {
-      ALLOWED_TAGS: [
-        'a', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'h1', 'h2', 'h3',
-        'h4', 'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 'span',
-        'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul',
-      ],
-      ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class'],
-      FORBID_TAGS: [
-        'script', 'iframe', 'object', 'embed', 'form', 'svg', 'math',
-        'base', 'link', 'style', 'img', 'video', 'audio', 'canvas',
-      ],
-      FORBID_ATTR: [
-        'style', 'src', 'onerror', 'onload', 'onclick', 'onmouseover',
-        'onfocus', 'onblur', 'formaction',
-      ],
-      RETURN_TRUSTED_TYPE: false,
-    });
-    DOMPurify.removeAllHooks();
-    return clean;
+  const sandboxedSrcDoc = useMemo(() => {
+    if (!htmlBody) return '';
+    const sanitized = sanitizeAndDefangHtml(htmlBody);
+    return buildSandboxedEmailSrcDoc(sanitized);
   }, [htmlBody]);
+
+  const defangedText = useMemo(() => defangTextUrls(effectiveText), [effectiveText]);
 
   if (!htmlBody && !effectiveText) {
     return <p className="text-text-secondary text-sm">No body content available</p>;
@@ -49,11 +30,12 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
 
   return (
     <div className="space-y-3">
-      {/* Security notice & view mode toggles */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-bg-secondary/70 border border-border-default text-xs font-mono">
         <div className="flex items-center gap-2 text-accent-green">
-          <ShieldCheck className="w-4 h-4 text-accent-green" />
-          <span>Active content, scripts, and external tracking pixels isolated</span>
+          <ShieldCheck className="w-4 h-4 text-accent-green shrink-0" />
+          <span>
+            Sandboxed CSP iframe: scripts disabled, remote images blocked, links defanged, attachments never auto-rendered
+          </span>
         </div>
         <div className="flex items-center gap-1 bg-bg-tertiary rounded p-0.5 border border-border-default">
           {htmlBody && (
@@ -66,7 +48,7 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
                   : 'text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Eye className="w-3.5 h-3.5" /> Sanitized HTML
+              <Eye className="w-3.5 h-3.5" /> Sandboxed HTML
             </button>
           )}
           {effectiveText && (
@@ -85,22 +67,26 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
         </div>
       </div>
 
-      {/* Render View */}
       {viewMode === 'html' && htmlBody ? (
-        <div className="bg-bg-tertiary rounded-lg p-5 border border-border-default overflow-x-auto text-text-primary text-sm leading-relaxed">
-          {sanitizedHtml ? (
-            <div
-              className="prose prose-invert max-w-none break-words"
-              dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-            />
-          ) : (
-            <div className="text-text-secondary font-mono text-xs">Sanitizing content...</div>
-          )}
+        <div className="rounded-lg border border-border-default bg-bg-tertiary overflow-hidden">
+          <div className="px-3 py-1.5 bg-bg-primary/60 border-b border-border-default flex items-center justify-between text-[11px] font-mono text-text-muted">
+            <span className="flex items-center gap-1.5">
+              <Lock className="w-3 h-3 text-accent-cyan" /> iframe sandbox=&quot;&quot; (opaque origin)
+            </span>
+            <span>No outbound requests</span>
+          </div>
+          <iframe
+            title="Sandboxed email HTML preview"
+            sandbox=""
+            referrerPolicy="no-referrer"
+            srcDoc={sandboxedSrcDoc}
+            className="w-full min-h-[280px] bg-[#0d1422] border-0"
+          />
         </div>
       ) : (
-        <div className="bg-bg-tertiary rounded-lg p-4 font-mono text-text-secondary border border-border-default text-xs overflow-x-auto">
-          <pre className="whitespace-pre-wrap break-all">{effectiveText || 'No text body'}</pre>
-        </div>
+        <pre className="whitespace-pre-wrap break-words text-sm text-text-secondary font-mono bg-bg-tertiary p-5 rounded-lg border border-border-default overflow-x-auto leading-relaxed">
+          {defangedText}
+        </pre>
       )}
     </div>
   );

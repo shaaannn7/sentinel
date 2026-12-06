@@ -3,52 +3,52 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import SafeEmailBody from './SafeEmailBody';
 
 describe('SafeEmailBody', () => {
-  it('strips dangerous script tags from html content', () => {
-    const maliciousHtml = '<p>Normal content</p><script>alert("xss")</script>';
+  it('renders HTML inside an empty-sandbox iframe and strips scripts, images, and live href links', () => {
+    const maliciousHtml =
+      '<p>Hello team</p><script>alert("xss")</script><img src="https://evil.example/pixel.png" onerror="alert(1)" /><a href="https://evil.example/login">Verify</a>';
     const { container } = render(
-      <SafeEmailBody htmlBody={maliciousHtml} plainBody="Normal content" />
+      <SafeEmailBody htmlBody={maliciousHtml} plainBody="Hello team" />,
     );
 
-    // Script tags should not exist in the DOM
-    expect(container.querySelector('script')).toBeNull();
-    expect(screen.getByText('Normal content')).toBeInTheDocument();
+    const iframe = container.querySelector('iframe');
+    expect(iframe).not.toBeNull();
+    expect(iframe?.getAttribute('sandbox')).toBe('');
+
+    const srcDoc = iframe?.getAttribute('srcdoc') || '';
+    expect(srcDoc).toContain("Content-Security-Policy");
+    expect(srcDoc).toContain("default-src 'none'");
+    expect(srcDoc).toContain('Hello team');
+    expect(srcDoc).not.toContain('<script');
+    expect(srcDoc).not.toContain('<img');
+    expect(srcDoc).not.toContain('onerror');
+    expect(srcDoc).not.toContain('href="https://evil.example');
+    expect(srcDoc).toContain('hxxps://evil[.]example/login');
   });
 
-  it('strips dangerous onerror handlers and javascript: URLs', () => {
-    const maliciousHtml = '<img src="x" onerror="alert(1)" /><a href="javascript:alert(2)">Malicious Link</a>';
+  it('strips javascript: URLs cleanly from links', () => {
+    const maliciousHtml = '<a href="javascript:alert(2)">Malicious Link</a>';
     const { container } = render(
-      <SafeEmailBody htmlBody={maliciousHtml} plainBody="Fallback" />
+      <SafeEmailBody htmlBody={maliciousHtml} plainBody="Fallback" />,
     );
 
-    const img = container.querySelector('img');
-    if (img) {
-      expect(img.getAttribute('onerror')).toBeNull();
-    }
-
-    const link = container.querySelector('a');
-    if (link) {
-      const href = link.getAttribute('href');
-      // If href is stripped it is null, otherwise it must not contain javascript:
-      expect(href === null || !href.includes('javascript:')).toBe(true);
-    }
+    const srcDoc = container.querySelector('iframe')?.getAttribute('srcdoc') || '';
+    expect(srcDoc).not.toContain('javascript:');
   });
 
-  it('allows toggling between Sanitized HTML and Plain Text view', () => {
+  it('toggles between Sandboxed HTML iframe and defanged Plain Text view', () => {
     render(
       <SafeEmailBody
         htmlBody="<strong>Formatted HTML</strong>"
-        plainBody="Raw plain body text"
-      />
+        plainBody="Visit https://phish.example.com/reset"
+      />,
     );
 
-    // Default is Sanitized HTML
-    expect(screen.getByText('Formatted HTML')).toBeInTheDocument();
+    expect(screen.getByTitle('Sandboxed email HTML preview')).toBeInTheDocument();
 
-    // Toggle to Plain Text
     const plainTextBtn = screen.getByRole('button', { name: /plain text/i });
     fireEvent.click(plainTextBtn);
 
-    expect(screen.getByText('Raw plain body text')).toBeInTheDocument();
+    expect(screen.getByText(/hxxps:\/\/phish\[\.\]example\[\.\]com\/reset/i)).toBeInTheDocument();
   });
 
   it('renders empty fallback when neither htmlBody nor plainBody is provided', () => {

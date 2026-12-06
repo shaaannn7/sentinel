@@ -29,10 +29,10 @@ import EmailReadingPane from '../../src/components/inbox/EmailReadingPane';
 import ThreatBadge from '../../src/components/inbox/ThreatBadge';
 
 export default function SmartInboxPage() {
-  const { data, isLoading, refetch, isRefetching } = useInvestigations({ pageSize: 50 });
+  const { data, isLoading, error, refetch, isRefetching } = useInvestigations({ pageSize: 50 });
 
   // Normalized dataset from live investigations
-  const { emails: rawEmails, isUsingDemo, categoryCounts } = useMemo(() => {
+  const { emails: rawEmails, categoryCounts } = useMemo(() => {
     return getInboxDataset(data?.investigations);
   }, [data?.investigations]);
 
@@ -170,13 +170,8 @@ export default function SmartInboxPage() {
             <div className="flex items-center gap-2">
               <span className="text-accent-cyan font-bold">STREAM // INBOX-INTERCEPTOR</span>
               <span className="text-border-strong hidden sm:inline">•</span>
-              <span className="text-text-muted hidden sm:inline">MULTI-MODEL ML PIPELINE</span>
+              <span className="text-text-muted hidden sm:inline">LIVE TENANT QUEUE</span>
             </div>
-            {isUsingDemo && (
-              <span className="text-[9px] font-mono px-2 py-0.2 rounded bg-bg-primary text-text-muted border border-border-default">
-                DEMO INGESTION MODE
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -253,14 +248,38 @@ export default function SmartInboxPage() {
             <div className="pt-4 mt-auto border-t border-border-default/80 px-2 space-y-2">
               <div className="flex items-center justify-between text-[10px] text-text-muted">
                 <span>THREAT SPECTRUM</span>
-                <span className="text-accent-cyan">5 TOTAL</span>
+                <span className="text-accent-cyan">{emails.length} TOTAL</span>
               </div>
               <div className="h-1.5 w-full bg-bg-primary rounded-full overflow-hidden flex">
-                <div className="h-full bg-rose-500 w-[20%]" title="Malicious: 20%" />
-                <div className="h-full bg-orange-500 w-[20%]" title="Phishing: 20%" />
-                <div className="h-full bg-amber-500 w-[20%]" title="Suspicious: 20%" />
-                <div className="h-full bg-yellow-500 w-[20%]" title="Spam: 20%" />
-                <div className="h-full bg-emerald-500 w-[20%]" title="Safe: 20%" />
+                {emails.length > 0 && (
+                  <>
+                    <div
+                      className="h-full bg-rose-500"
+                      style={{ width: `${(categoryCounts.Malicious / emails.length) * 100}%` }}
+                      title={`Malicious: ${categoryCounts.Malicious}`}
+                    />
+                    <div
+                      className="h-full bg-orange-500"
+                      style={{ width: `${(categoryCounts.Phishing / emails.length) * 100}%` }}
+                      title={`Phishing: ${categoryCounts.Phishing}`}
+                    />
+                    <div
+                      className="h-full bg-amber-500"
+                      style={{ width: `${(categoryCounts.Suspicious / emails.length) * 100}%` }}
+                      title={`Suspicious: ${categoryCounts.Suspicious}`}
+                    />
+                    <div
+                      className="h-full bg-yellow-500"
+                      style={{ width: `${(categoryCounts.Spam / emails.length) * 100}%` }}
+                      title={`Spam: ${categoryCounts.Spam}`}
+                    />
+                    <div
+                      className="h-full bg-emerald-500"
+                      style={{ width: `${(categoryCounts.Safe / emails.length) * 100}%` }}
+                      title={`Safe: ${categoryCounts.Safe}`}
+                    />
+                  </>
+                )}
               </div>
               <div className="p-2 rounded border border-border-default/70 bg-bg-primary/60 text-[10px] text-text-muted leading-relaxed font-sans">
                 <strong className="text-text-secondary block font-mono text-[9px] uppercase">Deterministic Truth</strong>

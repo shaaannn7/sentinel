@@ -34,7 +34,7 @@ describe('Inbox Service & Mapping Logic', () => {
   });
 
   describe('transformInvestigationToInboxEmail', () => {
-    it('accurately transforms raw investigation to InboxEmail', () => {
+    it('accurately transforms raw investigation to InboxEmail without hardcoded recipients', () => {
       const rawInvestigation = {
         id: 'inv-test-99',
         external_id: 'EXT-99',
@@ -48,6 +48,7 @@ describe('Inbox Service & Mapping Logic', () => {
         findings: [
           {
             id: 'F-1',
+            rule_id: 'URL-TEXT-MISMATCH',
             title: 'Suspicious credential link',
             severity: 'HIGH',
             points: 25,
@@ -58,6 +59,7 @@ describe('Inbox Service & Mapping Logic', () => {
           {
             subject: 'Payroll confirmation required',
             from: 'hr-support@company-external.org',
+            headers: [{ name: 'To', value: 'payroll@company.internal' }],
             plain_body: 'Please verify your credentials immediately at the link below.',
             attachments: [],
           },
@@ -70,27 +72,23 @@ describe('Inbox Service & Mapping Logic', () => {
       expect(email.investigationId).toBe('inv-test-99');
       expect(email.subject).toBe('Payroll confirmation required');
       expect(email.senderAddress).toBe('hr-support@company-external.org');
+      expect(email.recipient).toBe('payroll@company.internal');
       expect(email.displayCategory).toBe('Phishing');
       expect(email.backendVerdict).toBe('phishing');
       expect(email.riskScore).toBe(88);
       expect(email.confidence).toBe('HIGH');
       expect(email.isRead).toBe(false);
       expect(email.signals.length).toBe(1);
-      expect(email.signals[0].ruleId).toBe('F-1');
+      expect(email.signals[0].ruleId).toBe('URL-TEXT-MISMATCH');
     });
   });
 
   describe('getInboxDataset', () => {
-    it('returns high-craft demo emails when no live investigations are provided', () => {
+    it('returns empty live list with isUsingDemo=false when no live investigations exist', () => {
       const result = getInboxDataset([]);
-      expect(result.emails.length).toBeGreaterThan(0);
-      expect(result.isUsingDemo).toBe(true);
-      expect(result.categoryCounts.All).toBeGreaterThan(0);
-      expect(result.categoryCounts.Safe).toBeGreaterThanOrEqual(1);
-      expect(result.categoryCounts.Malicious).toBeGreaterThanOrEqual(1);
-      expect(result.categoryCounts.Phishing).toBeGreaterThanOrEqual(1);
-      expect(result.categoryCounts.Spam).toBeGreaterThanOrEqual(1);
-      expect(result.categoryCounts.Suspicious).toBeGreaterThanOrEqual(1);
+      expect(result.emails).toEqual([]);
+      expect(result.isUsingDemo).toBe(false);
+      expect(result.categoryCounts.All).toBe(0);
     });
 
     it('transforms live investigations when present', () => {

@@ -1,11 +1,17 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { UploadResponse } from '../api/types';
+import type {
+  FeedbackCreateRequest,
+  InvestigationListParams,
+  InvestigationStatus,
+  UploadResponse,
+} from '../api/types';
 
-const STALE_TIME = 30_000;
+const STALE_TIME = 15_000;
 const RETRY = 1;
 
-export function useInvestigations(params: { page?: number; pageSize?: number; verdict?: string; status?: string } = {}) {
+export function useInvestigations(params: InvestigationListParams = {}) {
   return useQuery({
     queryKey: ['investigations', params],
     queryFn: () => api.investigations.list(params),
@@ -15,15 +21,69 @@ export function useInvestigations(params: { page?: number; pageSize?: number; ve
   });
 }
 
-export function useInvestigation(id: string | undefined) {
+export function useInvestigation(id: string | undefined, pollWhileActive = true) {
   return useQuery({
     queryKey: ['investigation', id],
     queryFn: () => api.investigations.get(id!),
-    enabled: !!id,
-    staleTime: STALE_TIME,
+    enabled: Boolean(id),
+    staleTime: 5_000,
     retry: RETRY,
     refetchOnWindowFocus: false,
+    refetchInterval: (query) => {
+      if (!pollWhileActive) return false;
+      const st = query.state.data?.status;
+      if (st === 'queued' || st === 'pending' || st === 'processing') {
+        return 2500;
+      }
+      return false;
+    },
   });
+}
+
+export function useInvestigationEvents(id: string | undefined, status: InvestigationStatus | undefined) {
+  const queryClient = useQueryClient();
+  const [liveStage, setLiveStage] = useState<string | null>(null);
+  const [streamConnected, setStreamConnected] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    const isActive = status === 'queued' || status === 'pending' || status === 'processing';
+    if (!isActive || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      return;
+    }
+
+    const source = new EventSource(api.investigations.eventsUrl(id), { withCredentials: true });
+    source.onopen = () => {
+      setStreamConnected(true);
+    };
+    source.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data) as { status?: string; stage?: string };
+        if (parsed.stage || parsed.status) {
+          setLiveStage(parsed.stage || parsed.status || null);
+        }
+        void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+        void queryClient.invalidateQueries({ queryKey: ['investigations'] });
+        if (parsed.status === 'completed' || parsed.status === 'failed' || parsed.status === 'partial') {
+          source.close();
+          setStreamConnected(false);
+        }
+      } catch {
+        // Ignore keepalive comments
+      }
+    };
+    source.onerror = () => {
+      setStreamConnected(false);
+      source.close();
+    };
+
+    return () => {
+      setStreamConnected(false);
+      source.close();
+    };
+  }, [id, status, queryClient]);
+
+  return { liveStage, streamConnected };
 }
 
 export function useUploadInvestigation() {
@@ -31,8 +91,8 @@ export function useUploadInvestigation() {
 
   return useMutation({
     mutationFn: (file: File) => api.investigations.upload(file),
-    onSuccess: (data: UploadResponse) => {
-      queryClient.invalidateQueries({ queryKey: ['investigations'] });
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['investigations'] });
     },
   });
 }
@@ -45,8 +105,59 @@ export function useUploadInvestigationWithCallback(
   return useMutation({
     mutationFn: (file: File) => api.investigations.upload(file),
     onSuccess: (data: UploadResponse) => {
-      queryClient.invalidateQueries({ queryKey: ['investigations'] });
+      void queryClient.invalidateQueries({ queryKey: ['investigations'] });
       onUploadSuccess?.(data);
+    },
+  });
+}
+
+export function useRequeueInvestigation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.investigations.requeue(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['investigations'] });
+    },
+  });
+}
+
+export function useEnrichInvestigation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.investigations.enrich(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+    },
+  });
+}
+
+export function useAiAnalysis(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.investigations.aiAnalysis(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+    },
+  });
+}
+
+export function useInvestigationFeedback(id: string | undefined) {
+  return useQuery({
+    queryKey: ['investigation', id, 'feedback'],
+    queryFn: () => api.investigations.listFeedback(id!),
+    enabled: Boolean(id),
+    staleTime: 10_000,
+  });
+}
+
+export function useSubmitFeedback(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: FeedbackCreateRequest) => api.investigations.submitFeedback(id, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id, 'feedback'] });
+      void queryClient.invalidateQueries({ queryKey: ['brain', 'drift'] });
     },
   });
 }

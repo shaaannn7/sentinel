@@ -1,0 +1,146 @@
+import DOMPurify from 'dompurify';
+
+const URL_RE = /\b(https?:\/\/[^\s"'<>]+)/gi;
+
+export function defangUrl(raw: string): string {
+  const cleanScheme = raw
+    .replace(/^https:\/\//i, 'hxxps://')
+    .replace(/^http:\/\//i, 'hxxp://');
+  const schemeSplit = cleanScheme.match(/^(hxxps?:\/\/)([^/?#]+)(.*)$/i);
+  if (!schemeSplit) {
+    return cleanScheme.replace(/@/g, '[at]');
+  }
+  const [, prefix, host, rest] = schemeSplit;
+  return `${prefix}${host.replace(/\./g, '[.]').replace(/@/g, '[at]')}${rest}`;
+}
+
+export function defangTextUrls(text: string): string {
+  return text.replace(URL_RE, (match) => defangUrl(match));
+}
+
+export function sanitizeAndDefangHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+
+  if (typeof window === 'undefined') {
+    return rawHtml
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/on\w+="[^"]*"/gi, '');
+  }
+
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+      const origHref = node.getAttribute('href') || '';
+      node.removeAttribute('href');
+      node.removeAttribute('target');
+      node.removeAttribute('rel');
+      if (origHref) {
+        const defanged = defangUrl(origHref);
+        node.setAttribute('data-defanged-href', defanged);
+        node.setAttribute('title', `Defanged link: ${defanged}`);
+        const text = node.textContent?.trim() || '';
+        if (!text || /^https?:\/\//i.test(text)) {
+          node.textContent = defanged;
+        } else {
+          node.textContent = `${text} [${defanged}]`;
+        }
+      }
+    }
+  });
+
+  const clean = DOMPurify.sanitize(rawHtml, {
+    ALLOWED_TAGS: [
+      'a',
+      'b',
+      'blockquote',
+      'br',
+      'code',
+      'div',
+      'em',
+      'h1',
+      'h2',
+      'h3',
+      'h4',
+      'h5',
+      'h6',
+      'hr',
+      'i',
+      'li',
+      'ol',
+      'p',
+      'pre',
+      'span',
+      'strong',
+      'table',
+      'tbody',
+      'td',
+      'th',
+      'thead',
+      'tr',
+      'u',
+      'ul',
+    ],
+    ALLOWED_ATTR: ['title', 'class', 'data-defanged-href', 'href'],
+    FORBID_TAGS: [
+      'script',
+      'iframe',
+      'object',
+      'embed',
+      'form',
+      'input',
+      'button',
+      'svg',
+      'math',
+      'base',
+      'link',
+      'style',
+      'img',
+      'video',
+      'audio',
+      'canvas',
+      'meta',
+    ],
+    FORBID_ATTR: [
+      'style',
+      'src',
+      'srcset',
+      'onerror',
+      'onload',
+      'onclick',
+      'onmouseover',
+      'onfocus',
+      'onblur',
+      'formaction',
+    ],
+    RETURN_TRUSTED_TYPE: false,
+  });
+
+  DOMPurify.removeAllHooks();
+  return clean;
+}
+
+export function buildSandboxedEmailSrcDoc(sanitizedHtml: string): string {
+  return [
+    '<!DOCTYPE html>',
+    '<html><head><meta charset="utf-8" />',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'none\'; script-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\';" />',
+    '<style>',
+    'body { margin: 0; padding: 14px; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: #e2e8f0; background: #0d1422; overflow-wrap: anywhere; }',
+    'a, [data-defanged-href] { color: #f8c76a; text-decoration: underline dotted; cursor: not-allowed; }',
+    'blockquote { border-left: 3px solid #334155; margin: 8px 0; padding-left: 12px; color: #94a3b8; }',
+    'table { border-collapse: collapse; max-width: 100%; } td, th { border: 1px solid #334155; padding: 4px 8px; }',
+    '</style></head>',
+    `<body>${sanitizedHtml}</body></html>`,
+  ].join('');
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType = 'text/plain;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
