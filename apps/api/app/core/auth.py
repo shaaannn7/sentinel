@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.tenant import DEFAULT_TENANT_ID, Organization
+from app.models.tenant import DEFAULT_TENANT_ID, Membership, Organization, User
+from app.services.identity import decode_access_token
 
 UserRole = Literal["viewer", "analyst", "admin", "owner"]
 ROLE_LEVELS: dict[str, int] = {
@@ -167,6 +168,55 @@ def _authenticate_db_key(db: Session, provided_key: str) -> Optional[AuthUser]:
     return None
 
 
+def _authenticate_jwt(db: Session, token: str) -> AuthUser:
+    """Validate an HMAC-SHA256 JWT access token against active User, Organization, and Membership."""
+    try:
+        payload = decode_access_token(token)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired access token",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    user_id = str(payload["sub"])
+    tenant_id = str(payload["tenant_id"])
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or inactive user session",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    org = db.get(Organization, tenant_id)
+    if org is None or not org.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization is inactive or unavailable",
+        )
+
+    membership = (
+        db.query(Membership)
+        .filter(Membership.organization_id == tenant_id, Membership.user_id == user_id)
+        .first()
+    )
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User does not belong to target organization",
+        )
+
+    return AuthUser(
+        role=_normalize_role(membership.role),
+        key_name=user.email,
+        is_authenticated=True,
+        tenant_id=tenant_id,
+        user_id=user.id,
+        actor_type="user",
+    )
+
+
 def get_current_user(
     x_api_key: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
@@ -177,6 +227,9 @@ def get_current_user(
     env_entries = _env_key_hashes()
 
     if provided_key:
+        if provided_key.count(".") == 2 and provided_key.startswith("eyJ"):
+            return _authenticate_jwt(db, provided_key)
+
         for role, key_name, key_hash in env_entries:
             if verify_api_key(provided_key, key_hash):
                 return AuthUser(

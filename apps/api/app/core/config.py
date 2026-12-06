@@ -87,6 +87,20 @@ class Settings(BaseSettings):
     ML_MODEL_SHA256: str = ""
     ML_MODEL_SIGNING_KEY: str = ""
 
+    JWT_SECRET: str = ""
+    JWT_ACCESS_MINUTES: int = 15
+    REFRESH_TOKEN_DAYS: int = 7
+    MAX_LOGIN_ATTEMPTS: int = 5
+    LOCKOUT_MINUTES: int = 15
+
+    OIDC_ENABLED: bool = False
+    OIDC_ISSUER: str = ""
+    OIDC_CLIENT_ID: str = ""
+    OIDC_CLIENT_SECRET: str = ""
+    OIDC_REDIRECT_URI: str = ""
+    OIDC_ALLOWED_DOMAINS: str = ""
+    OIDC_DEFAULT_TENANT_SLUG: str = "default"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -126,16 +140,22 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
         settings.VIEWER_API_KEY_HASH,
     )
 
-    if not settings.AUTH_ENFORCE or not (any(configured_keys) or any(configured_hashes) or db_has_active_keys):
+    has_jwt_auth = bool(settings.JWT_SECRET.strip())
+
+    if not settings.AUTH_ENFORCE or not (
+        any(configured_keys) or any(configured_hashes) or db_has_active_keys or has_jwt_auth
+    ):
         raise RuntimeError(
             "Production configuration requires DEMO_MODE=false, AUTH_ENFORCE=true, "
-            "and at least one non-empty API authentication key or hash"
+            "and at least one non-empty API authentication key, hash, or JWT secret"
         )
 
     for label, secret_val in (
         ("POSTGRES_PASSWORD", settings.POSTGRES_PASSWORD),
         ("REDIS_PASSWORD", settings.REDIS_PASSWORD),
         ("ML_MODEL_SIGNING_KEY", settings.ML_MODEL_SIGNING_KEY),
+        ("JWT_SECRET", settings.JWT_SECRET),
+        ("OIDC_CLIENT_SECRET", settings.OIDC_CLIENT_SECRET),
         ("ADMIN_API_KEY", settings.ADMIN_API_KEY),
         ("ANALYST_API_KEY", settings.ANALYST_API_KEY),
         ("VIEWER_API_KEY", settings.VIEWER_API_KEY),
@@ -144,6 +164,26 @@ def validate_runtime_security(bind_host: str | None = None, db_has_active_keys: 
         if _is_weak_secret(secret_val):
             raise RuntimeError(
                 f"Production configuration requires non-default, strong credentials: {label} uses a default or weak placeholder"
+            )
+
+    if settings.JWT_SECRET.strip() and len(settings.JWT_SECRET.strip()) < 32:
+        raise RuntimeError("Production configuration requires JWT_SECRET to be at least 32 characters")
+
+    if settings.OIDC_ENABLED:
+        missing_oidc = [
+            name
+            for name, val in (
+                ("OIDC_ISSUER", settings.OIDC_ISSUER),
+                ("OIDC_CLIENT_ID", settings.OIDC_CLIENT_ID),
+                ("OIDC_CLIENT_SECRET", settings.OIDC_CLIENT_SECRET),
+                ("OIDC_REDIRECT_URI", settings.OIDC_REDIRECT_URI),
+                ("JWT_SECRET", settings.JWT_SECRET),
+            )
+            if not val.strip()
+        ]
+        if missing_oidc:
+            raise RuntimeError(
+                f"OIDC_ENABLED=true requires non-empty settings: {', '.join(missing_oidc)}"
             )
 
     for key_name, key_val in (

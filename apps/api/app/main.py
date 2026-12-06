@@ -16,7 +16,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import auth, brain, health, investigations
+from app.api.routes import auth, brain, health, investigations, users
 from app.core.config import settings, validate_runtime_security
 from app.core.limiter import limiter, rate_limit_exceeded_handler
 from app.core.logging import reset_request_id, set_request_id, setup_logging
@@ -38,6 +38,7 @@ _HTTP_ERROR_CODES = {
     409: "CONFLICT",
     413: "PAYLOAD_TOO_LARGE",
     422: "VALIDATION_ERROR",
+    423: "ACCOUNT_LOCKED",
     429: "RATE_LIMIT_EXCEEDED",
     500: "INTERNAL_SERVER_ERROR",
     503: "SERVICE_UNAVAILABLE",
@@ -97,7 +98,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Request-ID"],
 )
 
@@ -196,6 +197,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(users.router)
 app.include_router(investigations.router)
 app.include_router(brain.router)
 
