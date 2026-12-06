@@ -46,6 +46,11 @@ from app.services.connectors.gmail import (
     sync_gmail_connector,
     test_gmail_connection,
 )
+from app.services.connectors.imap import (
+    ImapAuthError,
+    sync_imap_connector,
+    test_imap_connection,
+)
 from app.services.connectors.m365_graph import (
     ensure_m365_subscription,
     sync_m365_connector,
@@ -103,6 +108,18 @@ def _validate_connector_policy(
                     validate_connector_endpoint(val)
                 except ValueError as exc:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    elif connector_type == "imap":
+        if config.get("use_tls", True) is False or int(config.get("port") or 993) == 143:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="IMAP connector requires implicit TLS (use_tls=true, port != 143)",
+            )
+        host = str(config.get("host") or "").strip()
+        if host:
+            try:
+                validate_connector_endpoint(f"https://{host}")
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post(
@@ -329,6 +346,9 @@ def test_connector_connection(
         elif connector.connector_type == "gmail":
             detail = test_gmail_connection(db, connector)
             ok = True
+        elif connector.connector_type == "imap":
+            detail = test_imap_connection(db, connector)
+            ok = True
         else:
             detail = f"Connector type {connector.connector_type!r} test adapter not yet registered"
             ok = False
@@ -402,6 +422,7 @@ def sync_connector_now(
     pull_runner = {
         "m365": sync_m365_connector,
         "gmail": sync_gmail_connector,
+        "imap": sync_imap_connector,
     }.get(connector.connector_type)
 
     if pull_runner is not None:
@@ -441,6 +462,10 @@ def sync_connector_now(
             err_msg = record_connector_error(connector, exc)
             db.commit()
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=err_msg) from exc
+        except ImapAuthError as exc:
+            err_msg = record_connector_error(connector, exc)
+            db.commit()
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg) from exc
         except Exception as exc:
             err_msg = record_connector_error(connector, exc)
             db.commit()

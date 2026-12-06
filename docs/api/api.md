@@ -61,6 +61,17 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 | `PATCH` | `/api/v1/tenant/settings` | admin | Update per-tenant `store_raw_email` (global `STORE_RAW_EMAIL=false` still fails closed) and `retention_days`. |
 | `POST` | `/api/v1/tenant/purge-expired` | admin | Purge investigations older than `retention_days` plus stored `.eml` artifacts. |
 | `DELETE` | `/api/v1/tenant` | owner | Permanently offboard organization, all DB rows, and stored artifacts (`?confirm_default=true` required for default org). |
+| `POST` | `/api/v1/connectors` | admin | Create read-only tenant mail connector (`phishing_intake`, `m365`, `gmail`, `imap`) with AES-256-GCM envelope-encrypted secrets (`CONNECTORS_ENABLED=true`). |
+| `GET` | `/api/v1/connectors` | admin | Paginated list of tenant-scoped connectors showing masked secrets (`credentials_masked`) and health status (`connectors:read`). |
+| `GET` | `/api/v1/connectors/{id}` | admin | Retrieve tenant-scoped connector detail (`404` across tenants, `credentials_masked` only). |
+| `PATCH` | `/api/v1/connectors/{id}` | admin | Update connector configuration/enabled status or re-seal credentials (read-only invariant enforced). |
+| `DELETE` | `/api/v1/connectors/{id}` | admin | Delete tenant-scoped connector and ingested message provenance ledger (audited). |
+| `POST` | `/api/v1/connectors/{id}/test` | admin | Test read-only connector credentials & connectivity without modifying mailbox state. |
+| `POST` | `/api/v1/connectors/{id}/sync` | admin | Trigger incremental read-only pull sync (M365 delta, Gmail `historyId`, or TLS IMAP UID cursor). |
+| `POST` | `/api/v1/connectors/{id}/subscription` | admin | Create or renew read-only M365 Graph change-notification webhook subscription. |
+| `POST` | `/api/v1/connectors/rotate-keys` | admin | Atomically rotate active tenant DEK under `CREDENTIALS_MASTER_KEY` and re-encrypt connector credentials. |
+| `POST` | `/api/v1/ingestion/report-phishing` | analyst / webhook | Ingest forwarded phishing submissions (`message/rfc822` or inline forwards), deduplicate (`Message-ID`/`sha256`), and return fixed non-reflecting acknowledgment. |
+| `POST` | `/api/v1/ingestion/m365/webhook` | webhook (`clientState`) | Microsoft Graph validation handshake (`?validationToken`) and `clientState`-verified delta sync trigger. |
 
 ### `POST /api/v1/investigations` Notes
 
@@ -69,10 +80,10 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 - In **async queue mode (`JOB_QUEUE_MODE=redis` / `auto` with Redis)**, checks per-tenant queue depth first (`429 Retry-After` when full), stores either persistent (`tenants/{id}`) or ephemeral `.staging` bytes, creates a `queued` investigation (`202 Accepted`), and dispatches to an isolated RQ worker (`app.worker`). If `store_raw_email=false` globally or per-tenant, the worker deletes the ephemeral `.staging` file inside `finally:` right after parsing.
 - Deterministic scoring sets `Investigation.verdict`, `Investigation.risk_score`, `Investigation.score_breakdown`, and `score_version`. Optional external enrichment degrades to `partial` without losing deterministic findings. Brain v2 (`model.skops` + rule signals + runtime memory) appends advisory metadata without overriding deterministic verdict/risk score.
 
-## Current Limitations (Tracked for Phases 5–8)
+## Current Limitations (Tracked for Phases 6–8)
 
-- Manual `.eml` / CLI upload & folder watcher only (M365, Gmail, and IMAP ingestion connectors land in **Phase 5**).
-- Automated cron/worker schedule sweeping `retention_days` (`POST /api/v1/tenant/purge-expired` currently manual/admin-triggered) and enterprise SOAR actions/PDF/STIX exports land in **Phases 6–9**.
+- Outbound alerting/ticketing integrations (Slack, Teams, HMAC webhooks, Jira, ServiceNow, STIX 2.1, analyst feedback loop) land in **Phase 6**.
+- Automated cron/worker schedule sweeping `retention_days` (`POST /api/v1/tenant/purge-expired` currently manual/admin-triggered) and enterprise SOAR/PDF workflows land in **Phases 6–9**.
 - Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with `202` queued status/SSE streams, unified `{error, code, request_id}` envelopes, multi-tenant login, and `/ready` schema until **Phase 8**.
 
 ## Verification Commands
@@ -80,6 +91,6 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 ```bash
 cd apps/api
 pytest -v
-ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/api/routes/investigations.py app/api/routes/brain.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/models/investigation.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py scripts/load_bench.py
-mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
+ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/api/routes/investigations.py app/api/routes/brain.py app/api/routes/connectors.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/models/investigation.py app/models/connector.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py app/schemas/connector.py app/services/crypto.py app/services/connectors scripts/load_bench.py
+mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/resilience.py app/services/llm_provider.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/services/queue.py app/services/worker_tasks.py app/worker.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/jobs.py app/api/routes/connectors.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/models/connector.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py app/schemas/connector.py app/services/crypto.py app/services/connectors
 ```

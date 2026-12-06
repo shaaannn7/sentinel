@@ -44,6 +44,15 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Circuit Breakers & TTL Cache** | Per-provider (`threat_intel`, `llm`) `CircuitBreaker` (`closed`/`open`/`half_open` backed by Redis/memory), bounded full-jitter retries honoring `Retry-After`, bounded LRU+TTL `IndicatorCache`, and `partial` fallback preserving deterministic verdict if enrichment fails. | `apps/api/app/services/resilience.py`, `apps/api/app/services/{threat_intel,llm_provider}.py`, `app/tests/test_provider_resilience.py` |
 | **Tenant-Scoped Real-Time Streams** | Authenticated `TenantRepository`-isolated `GET /api/v1/investigations/{id}/events` SSE stream with bounded keepalives/duration, plus `ETag` / `If-None-Match` (`304`) polling without cross-tenant data leakage. | `apps/api/app/api/routes/investigations.py`, `app/tests/test_sse_and_etag.py` |
 
+## Implemented Phase 5 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **Envelope Encryption & Key Rotation** | AES-256-GCM master KEK (`CREDENTIALS_MASTER_KEY`, optional `CREDENTIALS_MASTER_KEY_PREVIOUS`) wrapping per-tenant 256-bit DEKs (`tenant_encryption_keys`) bound to `tenant_id`+`connector_id` AAD, fail-closed startup check when `CONNECTORS_ENABLED=true`, masked API display (`credentials_masked`), and atomic `POST /api/v1/connectors/rotate-keys`. | `apps/api/app/services/crypto.py`, `apps/api/app/services/connectors/secrets.py`, `app/tests/test_mail_connectors_foundation.py` |
+| **Tenant-Isolated Read-Only Connectors & Dedup** | `CONNECTORS_ENABLED=false` feature flag, strict `read_only=true` policy rejecting mailbox remediation, RBAC `connectors:read`/`connectors:manage`, `TenantRepository` scoping + PostgreSQL RLS (`20261206_connectors`), and tenant-scoped deduplication across `(connector_id, external_message_id)`, `content_sha256`, and `Message-ID`. | `apps/api/app/models/connector.py`, `apps/api/alembic/versions/20261206_0004_mail_connectors.py`, `apps/api/app/api/routes/connectors.py` |
+| **Phishing Intake & Safe Acknowledgment** | Bounded `message/rfc822` & inline-forward extraction keeping original headers intact, constant-time HMAC `X-Sentinel-Signature` / intake-token verification, and fixed non-reflecting acknowledgment messages never echoing untrusted bodies or URLs. | `apps/api/app/services/connectors/phishing_intake.py`, `app/tests/test_phishing_intake_connector.py` |
+| **M365, Gmail & TLS IMAP Hardening** | HTTPS allowlisted provider endpoints + same-origin Graph `@odata.deltaLink`/`nextLink` check (SSRF/bearer-exfil protection), Graph `clientState` + safe regex `validationToken`, Gmail RS256 Service Account JWT (`gmail.readonly` minimal scope), mandatory TLSv1.2+ certificate-verified IMAP (`EXAMINE readonly` + `BODY.PEEK[]`), and secret-redacted `last_error` summaries. | `apps/api/app/services/connectors/{m365_graph,gmail,imap}.py`, `app/tests/test_{m365,gmail,imap}_connector.py` |
+
 ## STRIDE Summary
 
 | Threat | Control |
@@ -55,9 +64,10 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Denial of Service** | Bounded uploads, iterative MIME depth & part caps, header caps, ZIP/GZIP decompression ratio limits, parse timeouts, Redis-backed SlowAPI rate limits, bounded pagination |
 | **Elevation of Privilege** | Explicit 4-role RBAC permission matrix with non-escalating assignment & owner-only tenant offboarding, non-root read-only containers (`cap_drop: ALL`, `allowPrivilegeEscalation: false`), `skops` allowlist, prompt-delimited toolless AI agents |
 
-## Residual Risks & Phase 5+ Future Surfaces
+## Residual Risks & Phase 6+ Future Surfaces
 
-- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`) outside source control, use Kubernetes external secrets, run `alembic upgrade head` against PostgreSQL before traffic cutover, and deploy shared S3/NFS/PVC storage across multi-replica API and worker pods when `store_raw_email=true`.
+- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`, `CREDENTIALS_MASTER_KEY`) outside source control, use Kubernetes external secrets, run `alembic upgrade head` against PostgreSQL before traffic cutover, and deploy shared S3/NFS/PVC storage across multi-replica API and worker pods when `store_raw_email=true`.
+- **Connector Live Validation & Scheduling:** M365, Gmail, and TLS IMAP connectors were validated against local fake HTTPS/TLS servers and scrubbed API fixtures cleanly (`line 165` policy); live cloud tenant smoke validation requires operator test mailboxes, and automated background polling intervals remain triggerable on demand via `/sync` or `run_connector_sync_job` until scheduled jobs land in Phases 6–9.
 - **Automated Scheduled Retention Sweeps:** `POST /api/v1/tenant/purge-expired` is enforced on demand; recurring worker cron sweeps over `retention_days` remain slated alongside enterprise operational jobs in Phases 6–9.
 - **Process Sandboxing Limits:** `RLIMIT_CPU` and ContextVar socket blocking isolate Python parsing jobs cleanly, while `RLIMIT_AS` is omitted on Linux workers due to scikit-learn/OpenBLAS mmap reservation constraints (bounded at container cgroup/Kubernetes limit level instead).
 - **Pre-Existing Web Console & External Gateways:** Frontend alignment (`apps/web`, `202` queued/SSE handling, unified `{error, code, request_id}` handling, Next.js/Zod upgrades) is scheduled for Phase 8; non-mock live threat-intel/LLM gateways must enforce connection-time DNS-rebinding SSRF checks.

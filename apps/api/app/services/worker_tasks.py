@@ -391,3 +391,67 @@ def run_investigation_job(
             release_tenant_active_slot(tenant_id, conn)
         release_tenant_queue_slot(tenant_id, conn)
         reset_request_id(token)
+
+
+def run_connector_sync_job(
+    *,
+    connector_id: str,
+    tenant_id: str,
+    request_id: str | None = None,
+) -> dict[str, int | str]:
+    """RQ worker entrypoint running a scheduled/background read-only pull connector sync."""
+    from app.db.tenant import TenantRepository
+    from app.services.connectors.base import record_connector_error, record_connector_success
+    from app.services.connectors.gmail import sync_gmail_connector
+    from app.services.connectors.imap import sync_imap_connector
+    from app.services.connectors.m365_graph import sync_m365_connector
+
+    token = set_request_id(request_id)
+    try:
+        SessionFactory = _resolve_session_factory()
+        with SessionFactory() as db:
+            repo = TenantRepository(db, tenant_id)
+            repo.require_active_organization()
+            connector = repo.get_connector_or_404(connector_id)
+            if not connector.enabled:
+                return {"status": "disabled", "connector_id": connector.id}
+
+            runners = {
+                "m365": sync_m365_connector,
+                "gmail": sync_gmail_connector,
+                "imap": sync_imap_connector,
+            }
+            runner = runners.get(connector.connector_type)
+            if runner is None:
+                return {"status": "unsupported", "connector_id": connector.id}
+
+            try:
+                summary = runner(db, connector, request_id=request_id)
+                record_connector_success(connector)
+                record_audit_log(
+                    db,
+                    tenant_id=tenant_id,
+                    action="connector.worker_synced",
+                    resource_type="mail_connector",
+                    resource_id=connector.id,
+                    request_id=request_id,
+                    details={
+                        "fetched": summary.fetched,
+                        "ingested": summary.ingested,
+                        "duplicates": summary.duplicates,
+                    },
+                )
+                db.commit()
+                return {
+                    "status": "completed",
+                    "connector_id": connector.id,
+                    "fetched": summary.fetched,
+                    "ingested": summary.ingested,
+                    "duplicates": summary.duplicates,
+                }
+            except Exception as exc:
+                record_connector_error(connector, exc)
+                db.commit()
+                raise
+    finally:
+        reset_request_id(token)
