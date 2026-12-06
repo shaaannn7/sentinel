@@ -84,6 +84,17 @@ class SafeAcknowledgment(BaseModel):
     body: str
 
 
+class ConnectorSubscriptionRequest(BaseModel):
+    notification_url: str = Field(..., min_length=8, max_length=1024)
+    ttl_minutes: int = Field(default=1440, ge=15, le=4230)
+
+
+class ConnectorSubscriptionResponse(BaseModel):
+    connector_id: str
+    subscription_id: str
+    expiration_date_time: str
+
+
 class ReportPhishingResponse(BaseModel):
     investigation_id: str
     external_id: str

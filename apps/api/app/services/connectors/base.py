@@ -14,6 +14,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 import uuid
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -107,6 +108,16 @@ def validate_connector_endpoint(
     if not is_safe_url(cleaned):
         raise ValueError("Connector endpoint URL targets a blocked or private network address")
     return cleaned
+
+
+def connector_http_client(url: str) -> httpx.Client:
+    """Create a bounded HTTP client that disables redirects and bypasses env proxies for loopback tests."""
+    host = (urlsplit(url).hostname or "").lower()
+    return httpx.Client(
+        timeout=settings.CONNECTOR_HTTP_TIMEOUT_SECONDS,
+        follow_redirects=False,
+        trust_env=host not in {"127.0.0.1", "localhost", "::1"},
+    )
 
 
 def _extract_internet_message_id(raw_bytes: bytes) -> str | None:

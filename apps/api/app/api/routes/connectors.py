@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from typing import Optional
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.auth import AuthUser, get_current_user
@@ -23,6 +25,8 @@ from app.schemas.connector import (
     ConnectorCreateRequest,
     ConnectorListResponse,
     ConnectorResponse,
+    ConnectorSubscriptionRequest,
+    ConnectorSubscriptionResponse,
     ConnectorSyncResponse,
     ConnectorTestResponse,
     ConnectorUpdateRequest,
@@ -35,6 +39,11 @@ from app.services.connectors.base import (
     record_connector_error,
     record_connector_success,
     validate_connector_endpoint,
+)
+from app.services.connectors.m365_graph import (
+    ensure_m365_subscription,
+    sync_m365_connector,
+    test_m365_connection,
 )
 from app.services.connectors.phishing_intake import (
     build_safe_acknowledgment,
@@ -308,6 +317,9 @@ def test_connector_connection(
                 else "Phishing intake ready (API-key authenticated uploads)"
             )
             ok = True
+        elif connector.connector_type == "m365":
+            detail = test_m365_connection(db, connector)
+            ok = True
         else:
             detail = f"Connector type {connector.connector_type!r} test adapter not yet registered"
             ok = False
@@ -378,9 +390,100 @@ def sync_connector_now(
             health_status=connector.health_status,
         )
 
+    if connector.connector_type == "m365":
+        req_id = getattr(request.state, "request_id", None)
+        try:
+            summary = sync_m365_connector(db, connector, request_id=req_id)
+            record_connector_success(connector)
+            record_audit_log(
+                db,
+                tenant_id=user.tenant_id,
+                action="connector.synced",
+                resource_type="mail_connector",
+                resource_id=connector.id,
+                actor=user,
+                request=request,
+                details={
+                    "fetched": summary.fetched,
+                    "ingested": summary.ingested,
+                    "duplicates": summary.duplicates,
+                    "skipped_errors": summary.skipped_errors,
+                },
+            )
+            db.commit()
+            return ConnectorSyncResponse(
+                connector_id=connector.id,
+                connector_type=connector.connector_type,
+                fetched=summary.fetched,
+                ingested=summary.ingested,
+                duplicates=summary.duplicates,
+                skipped_errors=summary.skipped_errors,
+                sync_cursor=connector.sync_cursor,
+                health_status=connector.health_status,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            err_msg = record_connector_error(connector, exc)
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY if "HTTP 429" not in err_msg else status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=err_msg,
+            ) from exc
+
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail=f"Connector sync adapter for {connector.connector_type!r} not enabled in this step",
+    )
+
+
+@router.post(
+    "/api/v1/connectors/{connector_id}/subscription",
+    response_model=ConnectorSubscriptionResponse,
+    dependencies=[Depends(require_connectors_enabled)],
+)
+def ensure_connector_subscription(
+    connector_id: str,
+    request: Request,
+    payload: ConnectorSubscriptionRequest,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("connectors:manage")),
+):
+    """Create or renew a read-only M365 Graph webhook subscription."""
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    connector = repo.get_connector_or_404(connector_id)
+    if connector.connector_type != "m365":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook subscriptions are supported only for connector_type='m365'",
+        )
+    try:
+        sub_id, expires_at = ensure_m365_subscription(
+            db,
+            connector,
+            notification_url=payload.notification_url,
+            ttl_minutes=payload.ttl_minutes,
+        )
+        record_audit_log(
+            db,
+            tenant_id=user.tenant_id,
+            action="connector.subscription_updated",
+            resource_type="mail_connector",
+            resource_id=connector.id,
+            actor=user,
+            request=request,
+            details={"subscription_id": sub_id, "expiration_date_time": expires_at},
+        )
+        db.commit()
+    except Exception as exc:
+        err_msg = record_connector_error(connector, exc)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg) from exc
+    return ConnectorSubscriptionResponse(
+        connector_id=connector.id,
+        subscription_id=sub_id,
+        expiration_date_time=expires_at,
     )
 
 
@@ -586,3 +689,77 @@ async def report_phishing_intake(
         content_sha256=outcome.content_sha256,
         acknowledgment=ack,
     )
+
+
+_GRAPH_VALIDATION_TOKEN_RE = re.compile(r"^[A-Za-z0-9._\-:=+/]{1,512}$")
+
+
+@router.post(
+    "/api/v1/ingestion/m365/webhook",
+    dependencies=[Depends(require_connectors_enabled)],
+)
+async def m365_webhook_notification(
+    request: Request,
+    validation_token: Optional[str] = Query(default=None, alias="validationToken"),
+    db: Session = Depends(get_db),
+):
+    """Handle Microsoft Graph subscription validation handshake and delta-triggering change notifications."""
+    if validation_token is not None:
+        cleaned = validation_token.strip()
+        if not _GRAPH_VALIDATION_TOKEN_RE.fullmatch(cleaned):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Graph validationToken")
+        return PlainTextResponse(content=cleaned, status_code=200)
+
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Graph webhook JSON") from exc
+
+    notifications = payload.get("value") if isinstance(payload, dict) else None
+    if not isinstance(notifications, list) or not notifications:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing webhook notifications list")
+
+    m365_connectors = (
+        db.query(MailConnector)
+        .filter(MailConnector.connector_type == "m365", MailConnector.enabled.is_(True))
+        .all()
+    )
+    matched_connectors: dict[str, MailConnector] = {}
+    for item in notifications[:25]:
+        if not isinstance(item, dict):
+            continue
+        sub_id = str(item.get("subscriptionId") or "").strip()
+        provided_state = str(item.get("clientState") or "").strip()
+        if not (sub_id and provided_state):
+            continue
+        for conn in m365_connectors:
+            cfg = conn.config or {}
+            if str(cfg.get("subscription_id") or "").strip() != sub_id:
+                continue
+            creds = unseal_connector_credentials(db, conn)
+            expected_state = str(creds.get("subscription_client_state") or "").strip()
+            if expected_state and secrets.compare_digest(provided_state, expected_state):
+                TenantRepository(db, conn.tenant_id).require_active_organization()
+                matched_connectors[conn.id] = conn
+
+    if not matched_connectors:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Graph subscription notification")
+
+    req_id = getattr(request.state, "request_id", None)
+    synced_summary: list[dict[str, int | str]] = []
+    for conn in matched_connectors.values():
+        summary = sync_m365_connector(db, conn, request_id=req_id)
+        record_connector_success(conn)
+        record_audit_log(
+            db,
+            tenant_id=conn.tenant_id,
+            action="ingestion.m365_webhook",
+            resource_type="mail_connector",
+            resource_id=conn.id,
+            actor=None,
+            request=request,
+            details={"fetched": summary.fetched, "ingested": summary.ingested, "duplicates": summary.duplicates},
+        )
+        synced_summary.append({"connector_id": conn.id, "ingested": summary.ingested, "duplicates": summary.duplicates})
+    db.commit()
+    return {"status": "accepted", "synced": synced_summary}
