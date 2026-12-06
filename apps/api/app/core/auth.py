@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -217,13 +217,37 @@ def _authenticate_jwt(db: Session, token: str) -> AuthUser:
     )
 
 
-def get_current_user(
-    x_api_key: Optional[str] = Header(default=None),
-    authorization: Optional[str] = Header(default=None),
-    db: Session = Depends(get_db),
+ACCESS_COOKIE_NAME = "sentinel_access"
+REFRESH_COOKIE_NAME = "sentinel_refresh"
+CSRF_COOKIE_NAME = "sentinel_csrf"
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def resolve_current_user(
+    *,
+    db: Session,
+    x_api_key: Optional[str] = None,
+    authorization: Optional[str] = None,
+    request: Optional[Request] = None,
 ) -> AuthUser:
-    """Authenticate incoming request and return the resolved AuthUser principal."""
+    """Resolve authenticated principal from headers or CSRF-verified HttpOnly session cookie."""
     provided_key = _extract_token(x_api_key, authorization)
+    using_cookie = False
+    if not provided_key and request is not None:
+        cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
+        if cookie_token and cookie_token.strip():
+            provided_key = cookie_token.strip()
+            using_cookie = True
+
+    if using_cookie and request is not None and request.method.upper() in _MUTATING_METHODS:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+        csrf_header = request.headers.get("X-CSRF-Token", "")
+        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid or missing CSRF token",
+            )
+
     env_entries = _env_key_hashes()
 
     if provided_key:
@@ -267,6 +291,21 @@ def get_current_user(
     )
 
 
+def get_current_user(
+    request: Request,
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> AuthUser:
+    """FastAPI dependency returning the authenticated AuthUser principal."""
+    return resolve_current_user(
+        db=db,
+        x_api_key=x_api_key,
+        authorization=authorization,
+        request=request,
+    )
+
+
 def require_role(min_role: UserRole):
     """FastAPI dependency factory enforcing a minimum user role."""
 
@@ -289,7 +328,10 @@ require_api_key = get_current_user
 
 
 __all__ = [
+    "ACCESS_COOKIE_NAME",
     "AuthUser",
+    "CSRF_COOKIE_NAME",
+    "REFRESH_COOKIE_NAME",
     "ROLE_LEVELS",
     "UserRole",
     "generate_api_key",
@@ -301,5 +343,6 @@ __all__ = [
     "require_owner",
     "require_role",
     "require_viewer",
+    "resolve_current_user",
     "verify_api_key",
 ]

@@ -40,8 +40,8 @@ const mockEmail: InboxEmail = {
 
 describe('EmailRow', () => {
   it('renders email sender, subject, and preview snippet', () => {
-    const onSelect = jest.fn();
-    const onToggleStar = jest.fn();
+    const onSelect = vi.fn();
+    const onToggleStar = vi.fn();
 
     render(
       <EmailRow
@@ -59,8 +59,8 @@ describe('EmailRow', () => {
   });
 
   it('calls onSelect when row is clicked', () => {
-    const onSelect = jest.fn();
-    const onToggleStar = jest.fn();
+    const onSelect = vi.fn();
+    const onToggleStar = vi.fn();
 
     render(
       <EmailRow
@@ -77,8 +77,8 @@ describe('EmailRow', () => {
   });
 
   it('calls onToggleStar and stops propagation when star is clicked', () => {
-    const onSelect = jest.fn();
-    const onToggleStar = jest.fn();
+    const onSelect = vi.fn();
+    const onToggleStar = vi.fn();
 
     render(
       <EmailRow
@@ -100,8 +100,8 @@ describe('EmailRow', () => {
       <EmailRow
         email={{ ...mockEmail, isRead: false }}
         isSelected={false}
-        onSelect={jest.fn()}
-        onToggleStar={jest.fn()}
+        onSelect={vi.fn()}
+        onToggleStar={vi.fn()}
       />
     );
 
@@ -109,14 +109,14 @@ describe('EmailRow', () => {
   });
 
   it('handles keyboard navigation with Enter or Space key', () => {
-    const onSelect = jest.fn();
+    const onSelect = vi.fn();
 
     render(
       <EmailRow
         email={mockEmail}
         isSelected={false}
         onSelect={onSelect}
-        onToggleStar={jest.fn()}
+        onToggleStar={vi.fn()}
       />
     );
 

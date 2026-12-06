@@ -8,8 +8,9 @@ import html
 import importlib
 import json
 import logging
+from datetime import datetime
 import uuid
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -23,6 +24,7 @@ from fastapi import (
     status as http_status,
 )
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import AuthUser
@@ -32,6 +34,7 @@ from app.core.permissions import require_permission
 from app.db.session import get_db
 from app.db.tenant import TenantRepository
 from app.models.ai_audit import AIAudit
+from app.models.email_artifact import EmailArtifact, EmailHeader
 from app.models.investigation import Investigation
 from app.models.tenant import DEFAULT_TENANT_ID
 from app.schemas.investigation import (
@@ -444,23 +447,71 @@ async def list_investigations(
     limit: int = Query(default=25, ge=1, le=100, description="Page size (max 100)"),
     verdict: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
+    min_score: Optional[float] = Query(default=None, ge=0.0, le=100.0),
+    max_score: Optional[float] = Query(default=None, ge=0.0, le=100.0),
+    mailbox: Optional[str] = Query(default=None, max_length=255),
+    start_date: Optional[datetime] = Query(default=None),
+    end_date: Optional[datetime] = Query(default=None),
+    sort_by: Literal["created_at", "risk_score", "verdict", "status"] = Query(default="created_at"),
+    sort_order: Literal["asc", "desc"] = Query(default="desc"),
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("investigations:read")),
 ):
-    """List investigations with bounded pagination, filtering, and conditional ETag support."""
+    """List investigations with bounded pagination, filtering, sorting, and conditional ETag support."""
     query = TenantRepository(db, user.tenant_id).query_investigations()
     if verdict:
         query = query.filter(Investigation.verdict == verdict.lower())
     if status:
         query = query.filter(Investigation.status == normalize_investigation_status_filter(status))
+    if min_score is not None:
+        query = query.filter(Investigation.risk_score >= min_score)
+    if max_score is not None:
+        query = query.filter(Investigation.risk_score <= max_score)
+    if start_date is not None:
+        start_naive = start_date.replace(tzinfo=None) if start_date.tzinfo else start_date
+        query = query.filter(Investigation.created_at >= start_naive)
+    if end_date is not None:
+        end_naive = end_date.replace(tzinfo=None) if end_date.tzinfo else end_date
+        query = query.filter(Investigation.created_at <= end_naive)
+    if mailbox and mailbox.strip():
+        escaped = mailbox.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        mailbox_header_ids = (
+            db.query(EmailArtifact.investigation_id)
+            .join(EmailHeader, EmailHeader.artifact_id == EmailArtifact.id)
+            .filter(
+                EmailArtifact.tenant_id == user.tenant_id,
+                func.lower(EmailHeader.name).in_(["to", "from", "delivered-to", "reply-to"]),
+                EmailHeader.value.ilike(pattern, escape="\\"),
+            )
+        )
+        query = query.filter(
+            or_(
+                Investigation.sender.ilike(pattern, escape="\\"),
+                Investigation.subject.ilike(pattern, escape="\\"),
+                Investigation.external_id.ilike(pattern, escape="\\"),
+                Investigation.id.in_(mailbox_header_ids),
+            )
+        )
+
+    sort_columns = {
+        "created_at": Investigation.created_at,
+        "risk_score": Investigation.risk_score,
+        "verdict": Investigation.verdict,
+        "status": Investigation.status,
+    }
+    sort_col = sort_columns[sort_by]
+    primary_order = sort_col.asc() if sort_order == "asc" else sort_col.desc()
+
     total = query.count()
-    items = query.order_by(Investigation.created_at.desc(), Investigation.id.asc()).offset(skip).limit(limit).all()
+    items = query.order_by(primary_order, Investigation.id.asc()).offset(skip).limit(limit).all()
 
     fingerprint_rows = "|".join(
         f"{item.id}:{item.status}:{item.verdict}:{item.updated_at.isoformat() if item.updated_at else ''}"
         for item in items
     )
-    etag = _format_etag(f"{user.tenant_id}|{total}|{skip}|{limit}|{fingerprint_rows}")
+    filter_sig = f"{verdict or ''}:{status or ''}:{min_score}:{max_score}:{mailbox or ''}:{start_date or ''}:{end_date or ''}:{sort_by}:{sort_order}"
+    etag = _format_etag(f"{user.tenant_id}|{total}|{skip}|{limit}|{filter_sig}|{fingerprint_rows}")
     if _matches_if_none_match(request.headers.get("if-none-match"), etag):
         return Response(status_code=http_status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag, "Cache-Control": "no-cache"})
     response.headers["ETag"] = etag

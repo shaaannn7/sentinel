@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { ShieldCheck, Eye, FileText, AlertTriangle } from 'lucide-react';
 
@@ -10,40 +10,37 @@ interface SafeEmailBodyProps {
 
 export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody, plainBody }) => {
   const effectiveText = textBody || plainBody || '';
-  const [sanitizedHtml, setSanitizedHtml] = useState<string>('');
   const [viewMode, setViewMode] = useState<'html' | 'text'>(htmlBody ? 'html' : 'text');
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && htmlBody) {
-      // Strict client-side sanitization policy
-      const clean = DOMPurify.sanitize(htmlBody, {
-        ALLOWED_TAGS: [
-          'a', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'h1', 'h2', 'h3',
-          'h4', 'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 'span',
-          'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul',
-        ],
-        ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class'],
-        FORBID_TAGS: [
-          'script', 'iframe', 'object', 'embed', 'form', 'svg', 'math',
-          'base', 'link', 'style', 'img', 'video', 'audio', 'canvas',
-        ],
-        FORBID_ATTR: [
-          'style', 'src', 'onerror', 'onload', 'onclick', 'onmouseover',
-          'onfocus', 'onblur', 'formaction',
-        ],
-        RETURN_TRUSTED_TYPE: false,
-      });
-
-      // Enforce safe link targets
-      DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-        if ('target' in node) {
-          node.setAttribute('target', '_blank');
-          node.setAttribute('rel', 'noopener noreferrer nofollow');
-        }
-      });
-
-      setSanitizedHtml(clean);
+  const sanitizedHtml = useMemo(() => {
+    if (typeof window === 'undefined' || !htmlBody) {
+      return '';
     }
+    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+      if ('target' in node) {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer nofollow');
+      }
+    });
+    const clean = DOMPurify.sanitize(htmlBody, {
+      ALLOWED_TAGS: [
+        'a', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'h1', 'h2', 'h3',
+        'h4', 'h5', 'h6', 'hr', 'i', 'li', 'ol', 'p', 'pre', 'span',
+        'strong', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul',
+      ],
+      ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class'],
+      FORBID_TAGS: [
+        'script', 'iframe', 'object', 'embed', 'form', 'svg', 'math',
+        'base', 'link', 'style', 'img', 'video', 'audio', 'canvas',
+      ],
+      FORBID_ATTR: [
+        'style', 'src', 'onerror', 'onload', 'onclick', 'onmouseover',
+        'onfocus', 'onblur', 'formaction',
+      ],
+      RETURN_TRUSTED_TYPE: false,
+    });
+    DOMPurify.removeAllHooks();
+    return clean;
   }, [htmlBody]);
 
   if (!htmlBody && !effectiveText) {

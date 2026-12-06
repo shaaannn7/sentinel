@@ -29,18 +29,14 @@ export default function SettingsPage() {
   const { data: brainStatus, isLoading: brainLoading } = useBrainStatus();
 
   const [activeTab, setActiveTab] = useState<'general' | 'provider' | 'detection' | 'diagnostics'>('general');
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.sessionStorage.getItem('sentinel_api_key') || window.localStorage.getItem('sentinel_api_key') || ''
+      : '',
+  );
   const [savedKeySuccess, setSavedKeySuccess] = useState(false);
   const [compactDensity, setCompactDensity] = useState(false);
   const [reduceMotionPref, setReduceMotionPref] = useState(false);
-
-  // Load API key from localStorage if present
-  React.useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('sentinel_api_key') || '';
-      setApiKey(stored);
-    }
-  }, []);
 
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault();

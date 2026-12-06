@@ -7,11 +7,19 @@ import secrets
 from typing import Any
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 import httpx
 from sqlalchemy.orm import Session
 
-from app.core.auth import ROLE_LEVELS, AuthUser, generate_api_key, get_current_user
+from app.core.auth import (
+    ACCESS_COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    REFRESH_COOKIE_NAME,
+    ROLE_LEVELS,
+    AuthUser,
+    generate_api_key,
+    get_current_user,
+)
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import get_permissions_for_role, require_permission
@@ -237,12 +245,57 @@ def revoke_api_key(
     return ApiKeySummary.model_validate(existing)
 
 
+def _is_secure_request(request: Request | None) -> bool:
+    if request is None:
+        return False
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or forwarded == "https"
+
+
+def _set_session_cookies(response: Response, request: Request | None, session: TokenSessionResponse) -> None:
+    secure = _is_secure_request(request)
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=session.access_token,
+        max_age=session.expires_in,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=session.refresh_token,
+        max_age=max(1, int(settings.REFRESH_TOKEN_DAYS)) * 86400,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/api/v1/auth",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=secrets.token_urlsafe(24),
+        max_age=max(1, int(settings.REFRESH_TOKEN_DAYS)) * 86400,
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/")
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/api/v1/auth")
+    response.delete_cookie(key=CSRF_COOKIE_NAME, path="/")
+
+
 def _issue_user_session(
     db: Session,
     user: User,
     membership: Membership,
     *,
     request: Request | None = None,
+    response: Response | None = None,
     auth_method: str = "password",
 ) -> TokenSessionResponse:
     access_token, expires_in = create_access_token(
@@ -275,7 +328,7 @@ def _issue_user_session(
         details={"method": auth_method, "totp_enabled": user.totp_enabled},
     )
     db.commit()
-    return TokenSessionResponse(
+    session_obj = TokenSessionResponse(
         access_token=access_token,
         refresh_token=raw_refresh,
         expires_in=expires_in,
@@ -292,12 +345,16 @@ def _issue_user_session(
             created_at=user.created_at,
         ),
     )
+    if response is not None:
+        _set_session_cookies(response, request, session_obj)
+    return session_obj
 
 
 @router.post("/login", response_model=TokenSessionResponse)
 @limiter.limit(settings.RATE_LIMIT_UPLOAD)
 def login_local_user(
     request: Request,
+    response: Response,
     payload: LoginRequest,
     db: Session = Depends(get_db),
 ) -> TokenSessionResponse:
@@ -391,18 +448,29 @@ def login_local_user(
     if membership is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not a member of target organization")
 
-    return _issue_user_session(db, user, membership, request=request, auth_method="password")
+    return _issue_user_session(db, user, membership, request=request, response=response, auth_method="password")
 
 
 @router.post("/refresh", response_model=TokenSessionResponse)
 @limiter.limit(settings.RATE_LIMIT_UPLOAD)
 def refresh_session(
     request: Request,
-    payload: RefreshRequest,
+    response: Response,
+    payload: RefreshRequest | None = None,
     db: Session = Depends(get_db),
 ) -> TokenSessionResponse:
     """Rotate refresh token and revoke entire session family on reuse detection."""
-    token_digest = hash_refresh_token(payload.refresh_token.strip())
+    body_token = payload.refresh_token.strip() if payload and payload.refresh_token else ""
+    cookie_token = request.cookies.get(REFRESH_COOKIE_NAME, "").strip()
+    raw_token = body_token or cookie_token
+    if not raw_token or len(raw_token) < 10:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token is required")
+    if not body_token and cookie_token:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+        csrf_header = request.headers.get("X-CSRF-Token", "")
+        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or missing CSRF token")
+    token_digest = hash_refresh_token(raw_token)
     record = db.query(RefreshTokenRecord).filter(RefreshTokenRecord.token_hash == token_digest).first()
     if record is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
@@ -459,7 +527,7 @@ def refresh_session(
         email=user.email,
     )
     db.commit()
-    return TokenSessionResponse(
+    session_obj = TokenSessionResponse(
         access_token=access_token,
         refresh_token=raw_new,
         expires_in=expires_in,
@@ -476,19 +544,27 @@ def refresh_session(
             created_at=user.created_at,
         ),
     )
+    _set_session_cookies(response, request, session_obj)
+    return session_obj
 
 
 @router.post("/logout")
 def logout_session(
     request: Request,
+    response: Response,
     payload: LogoutRequest | None = None,
     db: Session = Depends(get_db),
     principal: AuthUser = Depends(get_current_user),
 ) -> dict[str, str]:
     """Revoke presented refresh token and/or active refresh tokens for current user session."""
     now = datetime.now(timezone.utc)
-    if payload and payload.refresh_token:
-        digest = hash_refresh_token(payload.refresh_token.strip())
+    raw_refresh = (
+        payload.refresh_token.strip()
+        if payload and payload.refresh_token
+        else request.cookies.get(REFRESH_COOKIE_NAME, "").strip()
+    )
+    if raw_refresh:
+        digest = hash_refresh_token(raw_refresh)
         rec = db.query(RefreshTokenRecord).filter(RefreshTokenRecord.token_hash == digest).first()
         if rec is not None and rec.revoked_at is None:
             if principal.user_id is None or rec.user_id == principal.user_id:
@@ -511,9 +587,10 @@ def logout_session(
         resource_id=principal.user_id or principal.key_id or principal.key_name,
         actor=principal,
         request=request,
-        details={"scope": "single_token" if (payload and payload.refresh_token) else "all_org_sessions"},
+        details={"scope": "single_token" if raw_refresh else "all_org_sessions"},
     )
     db.commit()
+    _clear_session_cookies(response)
     return {"status": "logged_out"}
 
 
@@ -636,6 +713,7 @@ def oidc_login(tenant_slug: str | None = Query(default=None, max_length=64)) -> 
 @router.get("/oidc/callback", response_model=TokenSessionResponse)
 def oidc_callback(
     request: Request,
+    response: Response,
     code: str = Query(min_length=1, max_length=2048),
     state: str = Query(min_length=10, max_length=2048),
     db: Session = Depends(get_db),
@@ -783,4 +861,4 @@ def oidc_callback(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not a member of organization")
         membership = existing_membership
 
-    return _issue_user_session(db, user, membership, request=request, auth_method="oidc")
+    return _issue_user_session(db, user, membership, request=request, response=response, auth_method="oidc")

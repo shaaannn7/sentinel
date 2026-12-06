@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import Head from 'next/head';
 import {
   Inbox,
@@ -31,17 +31,23 @@ import ThreatBadge from '../../src/components/inbox/ThreatBadge';
 export default function SmartInboxPage() {
   const { data, isLoading, refetch, isRefetching } = useInvestigations({ pageSize: 50 });
 
-  // Normalized dataset from live investigations or demo baseline
+  // Normalized dataset from live investigations
   const { emails: rawEmails, isUsingDemo, categoryCounts } = useMemo(() => {
     return getInboxDataset(data?.investigations);
   }, [data?.investigations]);
 
-  // Local state for interactive mutations (read/starred status)
-  const [emails, setEmails] = useState<InboxEmail[]>(rawEmails);
+  const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
+  const [starOverrides, setStarOverrides] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    setEmails(rawEmails);
-  }, [rawEmails]);
+  const emails = useMemo<InboxEmail[]>(
+    () =>
+      rawEmails.map((item) => ({
+        ...item,
+        isRead: item.isRead || readIds.has(item.id),
+        isStarred: starOverrides[item.id] ?? item.isStarred,
+      })),
+    [rawEmails, readIds, starOverrides],
+  );
 
   // Filter & Search State
   const [filterState, setFilterState] = useState<InboxFilterState>({
@@ -99,42 +105,41 @@ export default function SmartInboxPage() {
     });
   }, [emails, filterState]);
 
-  // Ensure an email is selected on desktop
-  useEffect(() => {
-    if (filteredEmails.length > 0) {
-      if (!selectedEmailId || !filteredEmails.some((e) => e.id === selectedEmailId)) {
-        setSelectedEmailId(filteredEmails[0].id);
-      }
-    } else {
-      setSelectedEmailId(null);
+  const effectiveSelectedId = useMemo(() => {
+    if (filteredEmails.length === 0) return null;
+    if (selectedEmailId && filteredEmails.some((e) => e.id === selectedEmailId)) {
+      return selectedEmailId;
     }
+    return filteredEmails[0].id;
   }, [filteredEmails, selectedEmailId]);
 
   const selectedEmail = useMemo(() => {
-    return emails.find((e) => e.id === selectedEmailId) || null;
-  }, [emails, selectedEmailId]);
+    return emails.find((e) => e.id === effectiveSelectedId) || null;
+  }, [emails, effectiveSelectedId]);
 
   const handleSelectEmail = (email: InboxEmail) => {
     setSelectedEmailId(email.id);
     setMobileView('detail');
 
-    // Automatically mark as read locally
     if (!email.isRead) {
-      setEmails((prev) =>
-        prev.map((e) => (e.id === email.id ? { ...e, isRead: true } : e))
-      );
+      setReadIds((prev) => {
+        const next = new Set(prev);
+        next.add(email.id);
+        return next;
+      });
     }
   };
 
   const handleToggleStar = (e: React.MouseEvent, email: InboxEmail) => {
     e.stopPropagation();
-    setEmails((prev) =>
-      prev.map((item) => (item.id === email.id ? { ...item, isStarred: !item.isStarred } : item))
-    );
+    setStarOverrides((prev) => ({
+      ...prev,
+      [email.id]: !(prev[email.id] ?? email.isStarred),
+    }));
   };
 
   const handleMarkAllRead = () => {
-    setEmails((prev) => prev.map((e) => ({ ...e, isRead: true })));
+    setReadIds(new Set(emails.map((e) => e.id)));
   };
 
   const categories: Array<{ id: ThreatCategory | 'All'; label: string; icon: any; color: string; hotkey: string }> = [
@@ -400,7 +405,7 @@ export default function SmartInboxPage() {
                   <EmailRow
                     key={email.id}
                     email={email}
-                    isSelected={email.id === selectedEmailId}
+                    isSelected={email.id === effectiveSelectedId}
                     onSelect={handleSelectEmail}
                     onToggleStar={handleToggleStar}
                   />

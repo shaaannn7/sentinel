@@ -50,39 +50,56 @@ import type {
   Verdict,
 } from './types';
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 
 const ACCESS_TOKEN_KEY = 'sentinel_access_token';
 const API_KEY_STORAGE_KEY = 'sentinel_api_key';
 
 export function getStoredAccessToken(): string {
   if (typeof window === 'undefined') return '';
-  return window.sessionStorage.getItem(ACCESS_TOKEN_KEY) || window.localStorage.getItem(ACCESS_TOKEN_KEY) || '';
+  return window.sessionStorage.getItem(ACCESS_TOKEN_KEY) || '';
 }
 
 export function setStoredAccessToken(token: string | null): void {
   if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   if (token) {
     window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
   } else {
     window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
-    window.localStorage.removeItem(ACCESS_TOKEN_KEY);
   }
 }
 
 export function getStoredApiKey(): string {
   if (typeof window === 'undefined') return process.env.NEXT_PUBLIC_API_KEY || '';
-  return window.sessionStorage.getItem(API_KEY_STORAGE_KEY) || window.localStorage.getItem(API_KEY_STORAGE_KEY) || process.env.NEXT_PUBLIC_API_KEY || '';
+  return (
+    window.sessionStorage.getItem(API_KEY_STORAGE_KEY) ||
+    window.localStorage.getItem(API_KEY_STORAGE_KEY) ||
+    process.env.NEXT_PUBLIC_API_KEY ||
+    ''
+  );
 }
 
 export function setStoredApiKey(key: string | null): void {
   if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(API_KEY_STORAGE_KEY);
   if (key && key.trim()) {
     window.sessionStorage.setItem(API_KEY_STORAGE_KEY, key.trim());
   } else {
     window.sessionStorage.removeItem(API_KEY_STORAGE_KEY);
-    window.localStorage.removeItem(API_KEY_STORAGE_KEY);
   }
+}
+
+export function readCsrfCookie(): string {
+  if (typeof document === 'undefined') return '';
+  const pairs = document.cookie.split(';');
+  for (const pair of pairs) {
+    const [rawName, ...rest] = pair.trim().split('=');
+    if (rawName === 'sentinel_csrf') {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return '';
 }
 
 export class ApiError extends Error {
@@ -106,7 +123,12 @@ export class ApiError extends Error {
   }
 }
 
-export function parseApiError(status: number, statusText: string, body: unknown, headerRequestId?: string | null): ApiError {
+export function parseApiError(
+  status: number,
+  statusText: string,
+  body: unknown,
+  headerRequestId?: string | null,
+): ApiError {
   if (body && typeof body === 'object') {
     const rec = body as Partial<ApiErrorEnvelope> & { detail?: unknown; message?: unknown };
     if (typeof rec.error === 'string') {
@@ -129,10 +151,16 @@ export function parseApiError(status: number, statusText: string, body: unknown,
   if (typeof body === 'string' && body.trim()) {
     return new ApiError(body.trim(), status, body, `HTTP_${status}`, headerRequestId);
   }
-  return new ApiError(`API error (${status}): ${statusText || 'Request failed'}`, status, body, `HTTP_${status}`, headerRequestId);
+  return new ApiError(
+    `API error (${status}): ${statusText || 'Request failed'}`,
+    status,
+    body,
+    `HTTP_${status}`,
+    headerRequestId,
+  );
 }
 
-function buildAuthHeaders(): Record<string, string> {
+function buildAuthHeaders(method = 'GET'): Record<string, string> {
   const headers: Record<string, string> = {};
   const accessToken = getStoredAccessToken();
   const apiKey = getStoredApiKey();
@@ -141,20 +169,59 @@ function buildAuthHeaders(): Record<string, string> {
   } else if (apiKey) {
     headers['X-API-Key'] = apiKey;
   }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
+    const csrf = readCsrfCookie();
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf;
+    }
+  }
   return headers;
 }
 
-async function request<T>(
+let refreshPromise: Promise<boolean> | null = null;
+
+async function attemptCookieRefresh(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const csrf = readCsrfCookie();
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+      const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as Partial<TokenSessionResponse>;
+      if (typeof data.access_token === 'string' && data.access_token) {
+        setStoredAccessToken(data.access_token);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+async function performFetch(
   endpoint: string,
   options: RequestInit = {},
-): Promise<T> {
+  allowRetry = true,
+): Promise<Response> {
   const url = `${API_BASE}${endpoint}`;
+  const method = (options.method || 'GET').toUpperCase();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 30_000);
 
   const mergedHeaders: Record<string, string> = {
     ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-    ...buildAuthHeaders(),
+    ...buildAuthHeaders(method),
     ...(options.headers as Record<string, string> | undefined),
   };
 
@@ -165,6 +232,18 @@ async function request<T>(
       signal: options.signal || controller.signal,
       headers: mergedHeaders,
     });
+
+    if (
+      response.status === 401 &&
+      allowRetry &&
+      !endpoint.startsWith('/api/v1/auth/login') &&
+      !endpoint.startsWith('/api/v1/auth/refresh')
+    ) {
+      const refreshed = await attemptCookieRefresh();
+      if (refreshed) {
+        return performFetch(endpoint, options, false);
+      }
+    }
 
     if (!response.ok) {
       let errorBody: unknown;
@@ -181,40 +260,26 @@ async function request<T>(
       );
     }
 
-    if (response.status === 204) {
-      return undefined as unknown as T;
-    }
-
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      return (await response.json()) as T;
-    }
-    return (await response.text()) as unknown as T;
+    return response;
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
-export async function requestRaw(endpoint: string, options: RequestInit = {}): Promise<Response> {
-  const url = `${API_BASE}${endpoint}`;
-  const response = await fetch(url, {
-    ...options,
-    credentials: options.credentials ?? 'include',
-    headers: {
-      ...buildAuthHeaders(),
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
-  if (!response.ok) {
-    let errorBody: unknown;
-    try {
-      errorBody = await response.json();
-    } catch {
-      errorBody = await response.text().catch(() => '');
-    }
-    throw parseApiError(response.status, response.statusText, errorBody, response.headers.get('X-Request-ID'));
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const response = await performFetch(endpoint, options);
+  if (response.status === 204) {
+    return undefined as unknown as T;
   }
-  return response;
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    return (await response.json()) as T;
+  }
+  return (await response.text()) as unknown as T;
+}
+
+export async function requestRaw(endpoint: string, options: RequestInit = {}): Promise<Response> {
+  return performFetch(endpoint, options);
 }
 
 function normalizeStatus(raw: string | undefined): InvestigationStatus {
@@ -311,7 +376,12 @@ export function normalizeInvestigationDetail(raw: InvestigationDetailResponse): 
         const detailsJson = JSON.stringify(auth.details || {});
         const proto = (auth.protocol || '').toUpperCase();
         return {
-          domain: String((auth.details as Record<string, unknown> | undefined)?.header_d || (auth.details as Record<string, unknown> | undefined)?.d || raw.sender?.split('@')[1] || 'unknown'),
+          domain: String(
+            (auth.details as Record<string, unknown> | undefined)?.header_d ||
+              (auth.details as Record<string, unknown> | undefined)?.d ||
+              raw.sender?.split('@')[1] ||
+              'unknown',
+          ),
           protocol: proto,
           rawResult: res,
           spf: { result: proto === 'SPF' ? res : 'none', details: detailsJson, aligned: res === 'pass' },
@@ -343,22 +413,38 @@ export const api = {
   },
 
   auth: {
-    login: (payload: LoginRequest) =>
-      request<TokenSessionResponse>('/api/v1/auth/login', {
+    login: async (payload: LoginRequest) => {
+      const res = await request<TokenSessionResponse>('/api/v1/auth/login', {
         method: 'POST',
         body: JSON.stringify(payload),
-      }),
+      });
+      setStoredAccessToken(res.access_token);
+      return res;
+    },
     oidcLogin: (tenantSlug = 'default') =>
       request<OidcLoginResponse>(`/api/v1/auth/oidc/login?tenant_slug=${encodeURIComponent(tenantSlug)}`),
-    logout: (refreshToken?: string) =>
-      request<{ status: string }>('/api/v1/auth/logout', {
-        method: 'POST',
-        body: JSON.stringify({ refresh_token: refreshToken || null }),
-      }),
-    refresh: (refreshToken: string) =>
+    oidcCallback: async (code: string, state: string) => {
+      const res = await request<TokenSessionResponse>(
+        `/api/v1/auth/oidc/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
+      );
+      setStoredAccessToken(res.access_token);
+      return res;
+    },
+    logout: async (refreshToken?: string) => {
+      try {
+        return await request<{ status: string }>('/api/v1/auth/logout', {
+          method: 'POST',
+          body: JSON.stringify({ refresh_token: refreshToken || null }),
+        });
+      } finally {
+        setStoredAccessToken(null);
+        setStoredApiKey(null);
+      }
+    },
+    refresh: (refreshToken?: string) =>
       request<TokenSessionResponse>('/api/v1/auth/refresh', {
         method: 'POST',
-        body: JSON.stringify({ refresh_token: refreshToken }),
+        body: JSON.stringify({ refresh_token: refreshToken || null }),
       }),
     me: () => request<MeResponse>('/api/v1/auth/me'),
     enrollTotp: () =>
@@ -451,7 +537,10 @@ export const api = {
         investigationId: res.id,
         externalId: res.external_id || res.id,
         status: normalizeStatus(res.status),
-        message: res.status === 'queued' ? 'Investigation queued for analysis' : 'Investigation analyzed successfully',
+        message:
+          res.status === 'queued'
+            ? 'Investigation queued for analysis'
+            : 'Investigation analyzed successfully',
       };
     },
 
@@ -572,14 +661,11 @@ export const api = {
         method: 'DELETE',
       }),
     test: (id: string) =>
-      request<Record<string, unknown>>(
-        `/api/v1/integrations/${encodeURIComponent(id)}/test`,
-        { method: 'POST' },
-      ),
+      request<Record<string, unknown>>(`/api/v1/integrations/${encodeURIComponent(id)}/test`, {
+        method: 'POST',
+      }),
     deliveries: (id: string) =>
-      request<DeliveryLogListResponse>(
-        `/api/v1/integrations/${encodeURIComponent(id)}/deliveries`,
-      ),
+      request<DeliveryLogListResponse>(`/api/v1/integrations/${encodeURIComponent(id)}/deliveries`),
   },
 
   tenant: {

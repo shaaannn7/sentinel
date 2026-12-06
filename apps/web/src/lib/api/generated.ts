@@ -467,7 +467,7 @@ export interface ReceivedHopSchema {
 }
 
 export interface RefreshRequest {
-  refresh_token: string;
+  refresh_token?: string | null;
 }
 
 export interface ReportPhishingResponse {

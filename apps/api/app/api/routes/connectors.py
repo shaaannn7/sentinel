@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
-from app.core.auth import AuthUser, get_current_user
+from app.core.auth import AuthUser, resolve_current_user
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.permissions import has_permission, require_permission
@@ -544,7 +544,7 @@ def _authenticate_phishing_intake(
 ) -> tuple[str, MailConnector, Optional[AuthUser]]:
     """Authenticate report-phishing caller via user RBAC credential OR connector intake secret."""
     if x_api_key or authorization or settings.DEMO_MODE:
-        user = get_current_user(x_api_key=x_api_key, authorization=authorization, db=db)
+        user = resolve_current_user(x_api_key=x_api_key, authorization=authorization, db=db)
         if not has_permission(user.role, "investigations:create"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
