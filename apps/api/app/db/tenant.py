@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -17,7 +18,9 @@ from app.models.tenant import (
     DEFAULT_TENANT_NAME,
     DEFAULT_TENANT_SLUG,
     AuditLog,
+    Membership,
     Organization,
+    RefreshTokenRecord,
 )
 
 TENANT_OWNED_TABLES: tuple[str, ...] = (
@@ -163,3 +166,50 @@ class TenantRepository:
             EmailArtifact.tenant_id == self.tenant_id,
             EmailArtifact.investigation_id == investigation_id,
         )
+
+    def delete_investigation(self, inv: Investigation) -> list[str]:
+        """Stage deletion of one tenant-scoped investigation and return its stored artifact paths."""
+        artifact_paths = [art.file_path for art in inv.artifacts if art.file_path]
+        self.db.delete(inv)
+        return artifact_paths
+
+    def delete_expired_investigations(self, cutoff: datetime) -> tuple[int, list[str]]:
+        """Stage deletion of investigations older than cutoff inside this tenant."""
+        expired = (
+            self.query_investigations()
+            .filter(Investigation.created_at < cutoff)
+            .all()
+        )
+        artifact_paths: list[str] = []
+        for inv in expired:
+            artifact_paths.extend(self.delete_investigation(inv))
+        return len(expired), artifact_paths
+
+    def delete_organization_data(self, org: Organization) -> tuple[int, list[str]]:
+        """Stage full tenant offboarding across ORM tables cleanly on both SQLite and PostgreSQL."""
+        investigations = self.query_investigations().all()
+        artifact_paths: list[str] = []
+        for inv in investigations:
+            artifact_paths.extend(self.delete_investigation(inv))
+
+        # Defensive cleanup of any residual tenant-owned records before deleting organization.
+        orphan_artifacts = (
+            self.db.query(EmailArtifact)
+            .filter(EmailArtifact.tenant_id == self.tenant_id)
+            .all()
+        )
+        for art in orphan_artifacts:
+            if art.file_path and art.file_path not in artifact_paths:
+                artifact_paths.append(art.file_path)
+
+        self.db.flush()
+        self.query_api_keys().delete(synchronize_session=False)
+        self.db.query(RefreshTokenRecord).filter(
+            RefreshTokenRecord.organization_id == self.tenant_id
+        ).delete(synchronize_session=False)
+        self.db.query(Membership).filter(
+            Membership.organization_id == self.tenant_id
+        ).delete(synchronize_session=False)
+        self.query_audit_logs().delete(synchronize_session=False)
+        self.db.delete(org)
+        return len(investigations), artifact_paths

@@ -24,20 +24,30 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Privacy & State Hygiene** | `STORE_RAW_EMAIL=false` skips writing raw `.eml` payloads to disk while retaining SHA-256 identity; source-tree `threat_memory.json` cleaned and runtime updates redirected to `THREAT_MEMORY_PATH` / `UPLOAD_DIR`. | `apps/api/app/api/routes/investigations.py`, `apps/api/app/brain/memory/store.py` |
 | **Containers & Supply Chain** | Multi-stage non-root Docker builds (`sentinel` UID 10001, `node` UID 1000), `read_only` / `readOnlyRootFilesystem: true` with bounded `/tmp` mounts, `cap_drop: ALL`, `no-new-privileges:true`, hash-pinned `requirements.lock`, Dependabot, CI `ruff`/`mypy`/`pip-audit`/`npm audit`/Gitleaks/CycloneDX SBOM gates. | `apps/api/Dockerfile`, `apps/web/Dockerfile`, `docker-compose.yml`, `infrastructure/k8s/helm-chart/`, `.github/` |
 
+## Implemented Phase 3 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **Tenant Isolation & RLS** | Multi-organization schema (`organizations`, `users`, `memberships`, `refresh_tokens`, `audit_logs`, `tenant_id` across 13 tenant-owned tables), single `TenantRepository` gateway enforcing `user.tenant_id` and active-org checks, PostgreSQL Row-Level Security policies paired with `SET LOCAL app.current_tenant_id`, and tenant-partitioned `LocalArtifactStorage` (`tenants/{id}`) with path containment. | `apps/api/app/db/tenant.py`, `apps/api/alembic/versions/20261202_0002_multitenancy_identity_audit.py`, `app/tests/test_tenant_isolation.py` |
+| **RBAC Policy Matrix** | Centralized 4-tier RBAC (`viewer`, `analyst`, `admin`, `owner`) enforced via `require_permission(...)` across investigations, AI, Brain, keys, users, audit logs, tenant settings, and tenant offboarding, plus non-escalating role checks and sole-owner guards. | `apps/api/app/core/permissions.py`, `apps/api/app/api/routes/users.py`, `app/tests/test_tenant_isolation.py` |
+| **Identity, MFA & OIDC** | Salted `hashlib.scrypt` passwords, configurable brute-force lockout (`423`), RFC 6238 TOTP enrollment/verification, short-lived HS256 JWT access tokens (`JWT_SECRET >= 32` chars), salted SHA-256 refresh tokens with single-use rotation & replay-family revocation, and OIDC login/callback with HMAC-signed state/nonce and allowed-domain gating. | `apps/api/app/services/identity.py`, `apps/api/app/api/routes/auth.py`, `app/tests/test_identity_oidc.py` |
+| **Append-Only Audit Logs** | ORM `before_update` immutability guard on `AuditLog`, central `record_audit_log` writer with `X-Request-ID` & client IP capture, strict `sanitize_audit_details` stripping secrets and raw email content, filtered `GET /api/v1/audit-logs`, and formula-safe CSV / JSONL export. | `apps/api/app/models/tenant.py`, `apps/api/app/services/audit.py`, `apps/api/app/api/routes/audit.py`, `app/tests/test_audit_logging.py` |
+| **Retention & Offboarding** | Per-tenant `Organization.store_raw_email` (failing closed under global `STORE_RAW_EMAIL=false`), `DELETE /api/v1/investigations/{id}` (DB cascade + disk unlink), `POST /api/v1/tenant/purge-expired` (`retention_days`), and owner-only `DELETE /api/v1/tenant` (with default-org safeguard). | `apps/api/app/api/routes/tenant.py`, `apps/api/app/api/routes/investigations.py`, `app/tests/test_data_lifecycle.py` |
+
 ## STRIDE Summary
 
 | Threat | Control |
 | --- | --- |
-| **Spoofing** | Salted SHA-256 API keys (RBAC), email SPF/DKIM/DMARC reported strictly as untrusted-until-verified evidence |
-| **Tampering** | SHA-256 raw email identity, pinned `model.skops` SHA-256 manifest + optional HMAC metadata signature, evidence-backed deterministic scoring |
-| **Repudiation** | Sanitized `X-Request-ID` correlation across request logs, error envelopes, background tasks, and AI audit records |
-| **Information Disclosure** | `LogSanitizer` token redaction, non-wildcard production CORS, unified opaque `500` error envelopes, sanitized HTML rendering, `STORE_RAW_EMAIL` opt-out |
-| **Denial of Service** | Bounded uploads, iterative MIME depth & part caps, header caps, ZIP/GZIP decompression ratio limits, parse timeouts, Redis-backed SlowAPI rate limits |
-| **Elevation of Privilege** | Non-root read-only containers (`cap_drop: ALL`, `allowPrivilegeEscalation: false`), `skops` allowlist (no `pickle`/`joblib`), prompt-delimited toolless AI agents |
+| **Spoofing** | Salted SHA-256 API keys, `scrypt` passwords + brute-force lockout + TOTP MFA, OIDC signed state/nonce, short-lived JWT + rotatable refresh tokens; email SPF/DKIM/DMARC reported strictly as untrusted-until-verified evidence |
+| **Tampering** | SHA-256 raw email identity, append-only `AuditLog` (`before_update` guard), pinned `model.skops` SHA-256 manifest + optional HMAC metadata signature, evidence-backed deterministic scoring |
+| **Repudiation** | Sanitized `X-Request-ID` correlation across logs, error envelopes, background tasks, AI audits, and append-only tenant `audit_logs` (`ip_address`, `actor_id`, `action`, `resource_id`) |
+| **Information Disclosure** | Multi-tenant repository + PostgreSQL RLS isolation, `LogSanitizer` token redaction, `sanitize_audit_details` secret/body stripping, non-wildcard CORS, unified opaque `500` error envelopes, sanitized HTML reports, global & per-tenant `STORE_RAW_EMAIL` opt-out |
+| **Denial of Service** | Bounded uploads, iterative MIME depth & part caps, header caps, ZIP/GZIP decompression ratio limits, parse timeouts, Redis-backed SlowAPI rate limits, bounded pagination |
+| **Elevation of Privilege** | Explicit 4-role RBAC permission matrix with non-escalating assignment & owner-only tenant offboarding, non-root read-only containers (`cap_drop: ALL`, `allowPrivilegeEscalation: false`), `skops` allowlist, prompt-delimited toolless AI agents |
 
-## Residual Risks & Phase 3+ Future Surfaces
+## Residual Risks & Phase 4+ Future Surfaces
 
-- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets outside source control, restrict Docker/Helm secrets management (e.g., Kubernetes external secret store), and run `alembic upgrade head` against PostgreSQL before traffic cutover.
-- **Artifact Retention & Multi-Worker Coordination:** Production deployments with multiple API replicas should back `UPLOAD_DIR` / `THREAT_MEMORY_PATH` and artifact storage with shared durable storage or S3/object storage with explicit retention/deletion policies (planned architectural cleanup in Phase 3 / Phase 4).
-- **Pre-Existing API/Frontend Modules:** Legacy router files and frontend state helpers outside hardened modules are queued for strict refactoring, unified async workers, and full client error-envelope alignment in Phases 3–8.
-- **External Enrichment Gateways:** If live threat-intelligence or non-mock LLM providers are enabled in Phase 3+, outbound HTTP calls must enforce TLS verification, response size/timeout caps, and DNS-rebinding-safe SSRF transport checks at connection time.
+- **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`) outside source control, use Kubernetes external secrets, and run `alembic upgrade head` against PostgreSQL before traffic cutover.
+- **Multi-Worker Coordination & Shared Object Storage:** Multi-replica API/worker deployments should share S3/object storage for artifacts (queue isolation and durable Redis worker pipelines land in Phase 4).
+- **Automated Background Retention Scheduler:** Currently expired investigations are purged cleanly via `POST /api/v1/tenant/purge-expired`; scheduled background retention sweeps land alongside the Phase 4 worker infrastructure.
+- **Pre-Existing Web Console & External Gateways:** Frontend alignment (`apps/web`, unified `{error, code, request_id}` handling, Next.js/Zod upgrades) is scheduled for Phase 8; non-mock live threat-intel/LLM gateways must enforce connection-time DNS-rebinding SSRF checks.

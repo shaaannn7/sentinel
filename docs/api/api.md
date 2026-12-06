@@ -5,8 +5,8 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 ## Authentication, Defaults & Error Schema
 
 - **Fail-closed defaults:** `AUTH_ENFORCE=true`, `DEMO_MODE=false`, `APP_HOST=127.0.0.1`. `DEMO_MODE=true` is restricted strictly to loopback bind addresses (`127.0.0.1`, `localhost`, `::1`) and emits a startup warning.
-- **Auth credentials:** Protected routes accept `X-API-Key: <key>` or `Authorization: Bearer <key>`. Credentials can come from environment keys (`ADMIN_API_KEY`, `ANALYST_API_KEY`, `VIEWER_API_KEY`), pre-hashed env values (`*_API_KEY_HASH` with `sha256:<hex>` or `scrypt:...`), or database-backed salted SHA-256 keys (`api_keys` table managed via `/api/v1/auth/keys`).
-- **Roles:** `viewer` (read investigations/reports/brain status), `analyst` (upload/analyze/enrich/ai-analysis), `admin` (key management and `/api/v1/brain/retrain`).
+- **Auth credentials:** Protected routes accept `X-API-Key: <key>` or `Authorization: Bearer <key-or-jwt>`. Machine credentials map to environment keys (`ADMIN_API_KEY`, `ANALYST_API_KEY`, `VIEWER_API_KEY`), pre-hashed env values (`*_API_KEY_HASH`), or tenant-scoped salted SHA-256 `api_keys` managed via `/api/v1/auth/keys`. Human users authenticate via `POST /api/v1/auth/login` (`scrypt` password, lockout, optional RFC 6238 TOTP MFA) or `/api/v1/auth/oidc/*`, receiving short-lived HS256 JWT access tokens (`JWT_SECRET >= 32` chars) and rotatable refresh tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout`).
+- **Roles (`app/core/permissions.py`):** `viewer` (read investigations/reports/brain status), `analyst` (`viewer` + upload/analyze/enrich/ai-analysis), `admin` (`analyst` + delete investigations, key/user management, `/api/v1/brain/retrain`, `/api/v1/audit-logs*`, `/api/v1/tenant/settings`, `/api/v1/tenant/purge-expired`), and `owner` (`admin` + `DELETE /api/v1/tenant` org offboarding). Every tenant-owned query/write is isolated via `TenantRepository(db, user.tenant_id)` and PostgreSQL RLS.
 - **Unified error envelope:** HTTP exceptions, validation errors (`422`), rate-limit rejections (`429`, with `Retry-After`), and unexpected internal errors (`500`) all return the unified envelope with `X-Request-ID` header correlation:
 
 ```json
@@ -30,14 +30,33 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 | `POST` | `/api/v1/investigations/{id}/ai-analysis` | analyst | Explicit schema-validated, evidence-referenced AI enrichment (returns explicit unavailable state if unconfigured). |
 | `GET` | `/api/v1/investigations/{id}/ai-reports` | viewer | Public validated AI audit outputs (excludes raw provider prompt/response payloads). |
 | `POST` | `/api/v1/investigations/{id}/enrich` | analyst | Threat-intel enrichment with private/internal SSRF safety gates (`mock` provider by default). |
-| `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON or CSP-sandboxed sanitized HTML. |
+| `GET` | `/api/v1/investigations/{id}/report?format=json\|html` | viewer | Explainable report in JSON or CSP-sandboxed sanitized HTML (audited). |
+| `DELETE` | `/api/v1/investigations/{id}` | admin | Delete investigation, cascaded child rows, and stored `.eml` bytes on disk (audited). |
 | `GET` | `/api/v1/brain/status` | viewer | Verified `skops` model metadata (`model_version`, `model_sha256`), ensemble weights, and runtime threat memory stats. |
 | `GET` | `/api/v1/brain/explain/{id}` | viewer | Top feature attributions and rule signals for stored investigation artifact (`404` if `STORE_RAW_EMAIL=false` skipped disk retention). |
-| `POST` | `/api/v1/brain/retrain` | admin | Schedules background model training job carrying caller `request_id`. |
-| `POST` | `/api/v1/auth/keys` | admin | Create a database-backed salted SHA-256 API key (`viewer`/`analyst`/`admin`); plaintext secret returned once. |
-| `GET` | `/api/v1/auth/keys` | admin | List paginated API key metadata (never returns raw keys or hashes). |
-| `POST` | `/api/v1/auth/keys/{key_id}/rotate` | admin | Rotate secret and issue a replacement key. |
-| `POST` | `/api/v1/auth/keys/{key_id}/revoke` | admin | Revoke key immediately. |
+| `POST` | `/api/v1/brain/retrain` | admin | Schedules background model training job carrying caller `request_id` (audited). |
+| `POST` | `/api/v1/auth/keys` | admin | Create a tenant-scoped salted SHA-256 API key (`role <= caller role`); plaintext secret returned once (audited). |
+| `GET` | `/api/v1/auth/keys` | admin | List paginated tenant API key metadata (never returns raw keys or hashes). |
+| `POST` | `/api/v1/auth/keys/{key_id}/rotate` | admin | Rotate secret inside caller's tenant and issue replacement key (audited). |
+| `POST` | `/api/v1/auth/keys/{key_id}/revoke` | admin | Revoke key immediately inside caller's tenant (audited). |
+| `POST` | `/api/v1/auth/login` | none | Local `scrypt` password + optional TOTP login (`423` lockout after `MAX_LOGIN_ATTEMPTS`). |
+| `POST` | `/api/v1/auth/refresh` | none | Rotate refresh token and revoke session family on reuse detection. |
+| `POST` | `/api/v1/auth/logout` | viewer+ | Revoke presented refresh token or active org sessions for caller. |
+| `GET` | `/api/v1/auth/me` | viewer+ | Inspect caller identity (`actor_type`, `tenant_id`, `role`, granted permissions). |
+| `POST` | `/api/v1/auth/totp/enroll` | viewer+ | Generate pending RFC 6238 TOTP secret & `otpauth://` URI (user sessions). |
+| `POST` | `/api/v1/auth/totp/verify` | viewer+ | Verify TOTP code and enable MFA on user account. |
+| `GET` | `/api/v1/auth/oidc/login` | none | Generate IdP authorization redirect URL with HMAC-signed state and nonce (`OIDC_ENABLED=true`). |
+| `GET` | `/api/v1/auth/oidc/callback` | none | Verify signed state/nonce, exchange authorization code, enforce allowed domains, and issue SENTINEL tokens. |
+| `GET` | `/api/v1/users` | admin | List paginated members in caller's organization. |
+| `POST` | `/api/v1/users` | admin | Create user or link existing email into caller's organization (`role <= caller role`). |
+| `PATCH` | `/api/v1/users/{user_id}/role` | admin | Update member role (non-escalating, sole-owner protected). |
+| `DELETE` | `/api/v1/users/{user_id}` | admin | Remove membership from organization (sole-owner protected). |
+| `GET` | `/api/v1/audit-logs` | admin | Paginated append-only tenant audit logs (`action`, `actor_id`, `resource_type`, `start_date`, `end_date`). |
+| `GET` | `/api/v1/audit-logs/export?format=jsonl\|csv` | admin | Export filtered tenant audit logs as JSONL or formula-safe CSV. |
+| `GET` | `/api/v1/tenant/settings` | admin | View tenant `store_raw_email`, `retention_days`, and effective storage policy. |
+| `PATCH` | `/api/v1/tenant/settings` | admin | Update per-tenant `store_raw_email` (global `STORE_RAW_EMAIL=false` still fails closed) and `retention_days`. |
+| `POST` | `/api/v1/tenant/purge-expired` | admin | Purge investigations older than `retention_days` plus stored `.eml` artifacts. |
+| `DELETE` | `/api/v1/tenant` | owner | Permanently offboard organization, all DB rows, and stored artifacts (`?confirm_default=true` required for default org). |
 
 ### `POST /api/v1/investigations` Notes
 
@@ -46,18 +65,17 @@ SENTINEL exposes a role-key protected FastAPI HTTP service (`apps/api`) alongsid
 - When `STORE_RAW_EMAIL=false`, computes SHA-256 and parses without persisting raw `.eml` bytes to disk (`file_path=""`).
 - Deterministic scoring sets `Investigation.verdict`, `Investigation.risk_score`, `Investigation.score_breakdown`, and `score_version`. Brain v2 (`model.skops` + rule signals + runtime memory) appends advisory summary metadata without overriding deterministic verdict/risk score.
 
-## Current Limitations (Tracked for Phases 3–8)
+## Current Limitations (Tracked for Phases 4–8)
 
-- Single-tenant database schema (multi-organization tenant isolation, OIDC login, and append-only audit log land in **Phase 3**).
 - Synchronous request-path analysis on upload/rerun (Redis durable job queue & worker isolation land in **Phase 4**).
 - Manual `.eml` / CLI upload & folder watcher only (M365, Gmail, and IMAP ingestion connectors land in **Phase 5**).
-- Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with unified `{error, code, request_id}` envelopes and `/ready` schema until **Phase 8**.
+- Frontend client (`apps/web/src/lib/api.ts`) is partially misaligned with unified `{error, code, request_id}` envelopes, multi-tenant login, and `/ready` schema until **Phase 8**.
 
 ## Verification Commands
 
 ```bash
 cd apps/api
 pytest -v
-ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
-mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/api/routes/auth.py app/models/api_key.py app/schemas/auth.py
+ruff check app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/api/routes/investigations.py app/api/routes/brain.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
+mypy app/core app/brain/ml app/services/email_parser app/services/threat_intel.py app/services/analysis app/services/artifact_storage.py app/services/identity.py app/services/audit.py app/api/routes/auth.py app/api/routes/users.py app/api/routes/tenant.py app/api/routes/audit.py app/models/api_key.py app/models/tenant.py app/models/email_artifact.py app/db/tenant.py app/schemas/auth.py app/schemas/audit.py app/schemas/tenant.py
 ```

@@ -3,8 +3,9 @@
 import os
 import re
 import hashlib
+import shutil
 from abc import ABC, abstractmethod
-from typing import Tuple
+from typing import Any, Tuple
 from fastapi import HTTPException
 
 from app.core.config import settings
@@ -88,3 +89,37 @@ class LocalArtifactStorage(ArtifactStorage):
             os.remove(candidate)
             return True
         return False
+
+    def delete_tenant_dir(self, tenant_id: str) -> bool:
+        """Safely remove a tenant-partitioned directory tree inside upload_dir/tenants."""
+        if not tenant_id:
+            return False
+        safe_tenant = self._sanitize_tenant_segment(tenant_id)
+        tenants_root = os.path.abspath(os.path.join(self.upload_dir, "tenants"))
+        target_dir = os.path.abspath(os.path.join(tenants_root, safe_tenant))
+        if target_dir == tenants_root or os.path.commonpath((target_dir, tenants_root)) != tenants_root:
+            return False
+        if os.path.isdir(target_dir):
+            shutil.rmtree(target_dir)
+            return True
+        return False
+
+
+def cleanup_stored_artifacts(
+    storage_obj: Any,
+    file_paths: list[str],
+    *,
+    tenant_dir_id: str | None = None,
+) -> int:
+    """Delete stored artifact files best-effort through the configured storage backend."""
+    deleted = 0
+    delete_fn = getattr(storage_obj, "delete", None)
+    if callable(delete_fn):
+        for path in file_paths:
+            if path and delete_fn(path):
+                deleted += 1
+    if tenant_dir_id:
+        delete_dir_fn = getattr(storage_obj, "delete_tenant_dir", None)
+        if callable(delete_dir_fn):
+            delete_dir_fn(tenant_dir_id)
+    return deleted

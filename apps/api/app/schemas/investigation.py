@@ -166,3 +166,10 @@ class InvestigationDetailResponse(InvestigationResponse):
 class InvestigationListResponse(BaseModel):
     total: int
     items: list[InvestigationResponse]
+
+
+class InvestigationDeleteResponse(BaseModel):
+    status: str = "deleted"
+    investigation_id: str
+    external_id: str
+    deleted_artifacts: int

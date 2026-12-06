@@ -31,11 +31,13 @@ from app.models.investigation import Investigation
 from app.models.tenant import DEFAULT_TENANT_ID
 from app.schemas.investigation import (
     AIAuditSchema,
+    InvestigationDeleteResponse,
     InvestigationDetailResponse,
     InvestigationListResponse,
 )
 from app.services.ai_investigation import run_investigation_ai
 from app.services.analysis.orchestrator import create_investigation_records, run as run_deterministic_analysis
+from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
 from app.services.threat_intel import ThreatIntelProvider
@@ -287,6 +289,41 @@ async def get_investigation(
 ):
     """Get full details of an investigation including artifacts, indicators, auth results, and hops."""
     return get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+
+
+@router.delete("/{investigation_id}", response_model=InvestigationDeleteResponse)
+async def delete_investigation(
+    request: Request,
+    investigation_id: str,
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:delete")),
+):
+    """Delete a tenant-scoped investigation, its child records, and any stored raw email artifacts."""
+    from app import main as app_main
+
+    repo = TenantRepository(db, user.tenant_id)
+    repo.require_active_organization()
+    inv = repo.get_investigation_or_404(investigation_id)
+    inv_id = inv.id
+    ext_id = inv.external_id
+    artifact_paths = repo.delete_investigation(inv)
+    record_audit_log(
+        db,
+        tenant_id=user.tenant_id,
+        action="investigation.deleted",
+        resource_type="investigation",
+        resource_id=inv_id,
+        actor=user,
+        request=request,
+        details={"external_id": ext_id, "artifact_count": len(artifact_paths)},
+    )
+    db.commit()
+    deleted_artifacts = cleanup_stored_artifacts(getattr(app_main, "storage", None), artifact_paths)
+    return InvestigationDeleteResponse(
+        investigation_id=inv_id,
+        external_id=ext_id,
+        deleted_artifacts=deleted_artifacts,
+    )
 
 
 @router.get("/{investigation_id}/report")
