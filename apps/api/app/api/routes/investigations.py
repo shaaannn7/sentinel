@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
+import importlib
+import json
 import logging
 import uuid
 from typing import Any, Optional
@@ -19,8 +22,8 @@ from fastapi import (
     UploadFile,
     status as http_status,
 )
-from fastapi.responses import HTMLResponse, JSONResponse
-from sqlalchemy.orm import Session
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import AuthUser
 from app.core.config import settings
@@ -43,7 +46,7 @@ from app.services.analysis.orchestrator import (
     create_queued_investigation_records,
     run as run_deterministic_analysis,
 )
-from app.services.analysis.stages import normalize_investigation_status_filter
+from app.services.analysis.stages import TERMINAL_INVESTIGATION_STATES, normalize_investigation_status_filter
 from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
 from app.services.email_parser import parse_email
@@ -384,8 +387,44 @@ def _enrich_investigation_indicators(investigation: Investigation) -> list[dict]
     return results
 
 
+def _format_etag(fingerprint: str) -> str:
+    digest = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:32]
+    return f'"{digest}"'
+
+
+def _matches_if_none_match(header_val: Optional[str], current_etag: str) -> bool:
+    if not header_val:
+        return False
+    for raw_part in header_val.split(","):
+        candidate_tag = raw_part.strip()
+        if candidate_tag == "*":
+            return True
+        normalized = candidate_tag[2:].strip() if candidate_tag.startswith("W/") else candidate_tag
+        if normalized == current_etag:
+            return True
+    return False
+
+
+def _open_sse_poll_session() -> Session:
+    main_mod = importlib.import_module("app.main")
+    app_obj = getattr(main_mod, "app", None)
+    if app_obj is not None:
+        override = getattr(app_obj, "dependency_overrides", {}).get(get_db)
+        if callable(override):
+            sess = override()
+            if isinstance(sess, Session):
+                return sess
+    main_engine = getattr(main_mod, "engine", None)
+    if main_engine is not None:
+        return sessionmaker(autocommit=False, autoflush=False, bind=main_engine)()
+    from app.db.session import SessionLocal
+    return SessionLocal()
+
+
 @router.get("", response_model=InvestigationListResponse)
 async def list_investigations(
+    request: Request,
+    response: Response,
     skip: int = Query(default=0, ge=0, description="Offset for pagination"),
     limit: int = Query(default=25, ge=1, le=100, description="Page size (max 100)"),
     verdict: Optional[str] = Query(default=None),
@@ -393,7 +432,7 @@ async def list_investigations(
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("investigations:read")),
 ):
-    """List investigations with bounded pagination and filtering."""
+    """List investigations with bounded pagination, filtering, and conditional ETag support."""
     query = TenantRepository(db, user.tenant_id).query_investigations()
     if verdict:
         query = query.filter(Investigation.verdict == verdict.lower())
@@ -401,17 +440,110 @@ async def list_investigations(
         query = query.filter(Investigation.status == normalize_investigation_status_filter(status))
     total = query.count()
     items = query.order_by(Investigation.created_at.desc(), Investigation.id.asc()).offset(skip).limit(limit).all()
+
+    fingerprint_rows = "|".join(
+        f"{item.id}:{item.status}:{item.verdict}:{item.updated_at.isoformat() if item.updated_at else ''}"
+        for item in items
+    )
+    etag = _format_etag(f"{user.tenant_id}|{total}|{skip}|{limit}|{fingerprint_rows}")
+    if _matches_if_none_match(request.headers.get("if-none-match"), etag):
+        return Response(status_code=http_status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag, "Cache-Control": "no-cache"})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "no-cache"
     return {"total": total, "items": items}
 
 
 @router.get("/{investigation_id}", response_model=InvestigationDetailResponse)
 async def get_investigation(
+    request: Request,
+    response: Response,
     investigation_id: str,
     db: Session = Depends(get_db),
     user: AuthUser = Depends(require_permission("investigations:read")),
 ):
-    """Get full details of an investigation including artifacts, indicators, auth results, and hops."""
-    return get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    """Get full details of an investigation with conditional ETag / 304 Not Modified support."""
+    inv = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    updated_str = inv.updated_at.isoformat() if inv.updated_at else ""
+    etag = _format_etag(
+        f"{inv.tenant_id}|{inv.id}|{inv.status}|{inv.verdict}|{inv.risk_score}|"
+        f"{inv.attempt_count}|{updated_str}|{len(inv.findings)}|{len(inv.ai_audits)}"
+    )
+    if _matches_if_none_match(request.headers.get("if-none-match"), etag):
+        return Response(status_code=http_status.HTTP_304_NOT_MODIFIED, headers={"ETag": etag, "Cache-Control": "no-cache"})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "no-cache"
+    return inv
+
+
+@router.get("/{investigation_id}/events")
+async def stream_investigation_events(
+    investigation_id: str,
+    poll_interval_seconds: float = Query(default=0.5, ge=0.05, le=5.0),
+    max_events: int = Query(default=120, ge=1, le=600),
+    db: Session = Depends(get_db),
+    user: AuthUser = Depends(require_permission("investigations:read")),
+):
+    """Stream tenant-scoped investigation progress updates via Server-Sent Events (SSE)."""
+    initial = get_investigation_or_404(db, investigation_id, tenant_id=user.tenant_id)
+    resolved_id = initial.id
+    tenant_id = user.tenant_id
+
+    def _snapshot_payload(row: Investigation) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "external_id": row.external_id,
+            "status": row.status,
+            "verdict": row.verdict,
+            "risk_score": row.risk_score,
+            "attempt_count": row.attempt_count,
+            "error_class": row.error_class,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+
+    async def _event_generator():
+        last_signature: tuple[Any, ...] | None = None
+        for step in range(max_events):
+            with _open_sse_poll_session() as poll_db:
+                row = (
+                    poll_db.query(Investigation)
+                    .filter(Investigation.id == resolved_id, Investigation.tenant_id == tenant_id)
+                    .first()
+                )
+                if row is None:
+                    yield f"event: deleted\ndata: {json.dumps({'id': resolved_id})}\n\n"
+                    return
+                payload = _snapshot_payload(row)
+                signature = (
+                    payload["status"],
+                    payload["attempt_count"],
+                    payload["verdict"],
+                    payload["updated_at"],
+                )
+                is_terminal = row.status in TERMINAL_INVESTIGATION_STATES
+
+            if signature != last_signature:
+                event_name = "complete" if is_terminal else "status"
+                yield f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+                last_signature = signature
+            elif is_terminal:
+                yield f"event: complete\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+                return
+            else:
+                yield ": heartbeat\n\n"
+
+            if is_terminal or step == max_events - 1:
+                return
+            await asyncio.sleep(poll_interval_seconds)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.delete("/{investigation_id}", response_model=InvestigationDeleteResponse)
