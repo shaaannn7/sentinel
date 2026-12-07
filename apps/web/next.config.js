@@ -1,10 +1,5 @@
 /** @type {import('next').NextConfig} */
 const isProd = process.env.NODE_ENV === 'production';
-const backendTarget = (
-  process.env.BACKEND_INTERNAL_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  'http://127.0.0.1:8000'
-).replace(/\/$/, '');
 
 const cspDirectives = [
   "default-src 'self'",
@@ -14,7 +9,7 @@ const cspDirectives = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self' data:",
-  `connect-src 'self' ${backendTarget} ws://localhost:3000 ws://127.0.0.1:3000`,
+  "connect-src 'self' ws://localhost:3000 ws://127.0.0.1:3000",
   "frame-src 'self' about:",
   "frame-ancestors 'none'",
   "object-src 'none'",
@@ -40,18 +35,8 @@ const nextConfig = {
   },
   async rewrites() {
     return [
-      {
-        source: '/api/v1/:path*',
-        destination: `${backendTarget}/api/v1/:path*`,
-      },
-      {
-        source: '/health',
-        destination: `${backendTarget}/health`,
-      },
-      {
-        source: '/ready',
-        destination: `${backendTarget}/ready`,
-      },
+      { source: '/health', destination: '/api/health' },
+      { source: '/ready', destination: '/api/ready' },
     ];
   },
 };

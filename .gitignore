@@ -34,6 +34,8 @@ Thumbs.db
 htmlcov/
 .pytest_cache/
 .hypothesis/
+apps/web/test-results/
+apps/web/playwright-report/
 
 # Build
 dist/

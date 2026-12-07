@@ -6,11 +6,11 @@ This document tracks verified implementation status across SENTINEL's three deli
 
 ## Current Verification Snapshot (Observed)
 
-- **Backend tests (`apps/api`):** `220 passed` (`0` failed, `0` skipped) via `pytest -v` (unit, security hardening, ML integrity, auth/migrations, tenant isolation, OIDC/identity, audit logging, data lifecycle, async state/queue/worker isolation, provider resilience/cache, SSE/ETag, mail connectors [5a/5b/5c/5d + envelope crypto], outbound integrations, Phase 7 detection rules/eval/drift/AI-switch, observability, hostile-input, and Hypothesis property-based fuzz tests).
-- **Measured backend coverage:** **`84%` production code** (`9,571` statements, `1,571` missed excluding test suites; **`88.80%` overall** across `app/` with `14,549` statements). Note: `cli.py`, `worker.py` entrypoint, and offline training scripts are exercised selectively via smoke invocations rather than full interactive TUI coverage.
+- **Backend tests (`apps/api`):** `223 passed` (`0` failed, `0` skipped) via `pytest -v` (unit, security hardening, ML integrity, auth/migrations, tenant isolation, OIDC/identity, session cookies/CSRF/filters, audit logging, data lifecycle, async state/queue/worker isolation, provider resilience/cache, SSE/ETag, OpenAPI sync contract, mail connectors [5a/5b/5c/5d + envelope crypto], outbound integrations, Phase 7 detection rules/eval/drift/AI-switch, observability, hostile-input, and Hypothesis property-based fuzz tests).
+- **Measured backend coverage:** **`88.89%` overall** (`14,728` statements, `1,636` missed including test suites; `84%` production code previously measured prior to Phase 8 additions). Note: `cli.py`, `worker.py` entrypoint, and offline training scripts are exercised selectively via smoke invocations rather than full interactive TUI coverage.
 - **Static & dependency gates (backend):** `ruff check` (`All checks passed!`), `mypy` (`0` errors across `75` hardened source files), `pip-audit --strict` (`No known vulnerabilities found`), hash-pinned `requirements.lock` verified.
 - **Load benchmark (`apps/api/scripts/load_bench.py`, `--count 25 --concurrency 4`):** Enqueue **`20.78 req/s`** (`p50=160.38 ms`, `p95=298.55 ms`, `p99=309.05 ms`), Worker drain **`8.82 msg/s`** (`warm p50=100.21 ms`, `p95=119.94 ms`, `p99=120.83 ms`, **`4.208 s`** total end-to-end, `25/25` completed).
-- **Web console checks (`apps/web`):** `npm run lint`, `npm run type-check`, and `npm test -- --watchAll=false` (`5` Jest suites, `24 passed`) pass locally. However, the web console retains mock/demo fallbacks and legacy Next.js 14 dependencies pending **Phase 8** (see below).
+- **Web console checks (`apps/web`):** `npm audit --audit-level=high` (`0 vulnerabilities` across `557` packages), `npm run lint` (`0` errors/warnings), `npm run type-check`, `npm test` (`8` Vitest files, `32 passed`), `npm run build` (`14/14` routes cleanly compiled on Next.js 16.5.0), and live headless Chromium E2E verification (`apps/web/e2e/run_e2e.py`, `1 passed` end-to-end against FastAPI + Next.js).
 
 ---
 
@@ -27,15 +27,17 @@ This document tracks verified implementation status across SENTINEL's three deli
 - **CLI & Folder Watcher (`apps/api/cli.py`, `apps/api/app/watch.py`):** Local SQLite or API-backed CLI (`status`, `analyze`, `view`, `list`, `explain`, `watch`, `inbox`, `brain`, `serve`, `interactive`) with deterministic scoring and parse-before-store safeguards.
 - **Container & CI Supply Chain:** Multi-stage non-root Dockerfiles, read-only rootfs configurations in Docker Compose and Kubernetes Helm charts (`secrets.yaml`, Redis `--requirepass`), GitHub Actions CI (`ruff`, `mypy`, `pytest --cov`, `pip-audit`, CycloneDX SBOMs, Gitleaks, Compose/Helm checks), and Dependabot.
 
+- **Web Console (`apps/web`, Shipped in `Phase 8`):** Next.js 16.5.0 Pages Router + TypeScript console backed by generated OpenAPI contracts (`docs/api/openapi.json` -> `apps/web/src/lib/api/generated.ts`), unified `{error, code, request_id}` API client, dynamic runtime Next.js proxy (`pages/api/v1/[...path].ts`), HttpOnly/CSRF cookie & OIDC/API-key `/login`, CSP/X-Frame-Options security headers, live server-filtered investigation queue & SSE progress streams, interactive node-capped `@xyflow/react` `ThreatRelationshipGraph`, `<iframe sandbox="">` defanged `SafeEmailBody`, analyst feedback & SIEM/PDF report exports, `/brain` fusion/drift view, and full `/admin` console (Tenant/AI policy, Users/Roles, API Keys, Mail Connectors, Outbound Integrations, Audit Logs) with zero mock fallbacks (`mockData.ts` deleted).
+
 ---
 
 ## In Progress
 
-- **Web Console (`apps/web`, Prototype -> Target `Phase 8`):** Next.js 14 pages currently render investigation upload/detail/list views and read/save `X-API-Key` in Settings, but retain demo data fallbacks (`inbox`, `reports`, `brain`, `indicators`), legacy `error.detail` parsing in `lib/api.ts`, static `ThreatRelationshipGraph`, and 43 `npm audit` advisories (primarily Next 14 / Zod 3 / ESLint 8) scheduled for upgrade in Phase 8.
+- **Phases 9 & 10 — Observability, Operations, Documentation & Compliance Pack:** Structured log redaction audit, Prometheus `/metrics` + OTel tracing, production Compose/Helm hardening, automated retention purge & backup/restore drills, runbooks, MkDocs site, compliance readiness pack, and GTM package.
 
 ---
 
 ## Planned Roadmap
 
-1. **Phase 8 — Frontend Overhaul (`apps/web`):** Unified API client and `{error, code, request_id}` error handling, Next.js 16 / Zod 4 upgrade (`npm audit` clean), live data wiring (`202` queued/SSE streams, zero silent demo fallbacks), interactive `@xyflow/react` graph, Playwright E2E suite.
-2. **Phase 9 & 10 — Packaging, Docs & Production Launch:** PyPI/Docker release pipeline, air-gapped offline bundle verification, observability/metrics/tracing, production SLOs/runbooks, compliance pack, docs site, and launch readiness review.
+1. **Phase 9 — Observability, Operations & Deployment:** Structured JSON logs + secret leakage test, `/metrics` + OTel + Grafana/alerts, prod Compose/Helm HPA/NetworkPolicy, scheduled retention purge + backup/restore drill, nightly eval & signed release workflows, operational runbooks.
+2. **Phase 10 — Documentation, Compliance Readiness & GTM:** MkDocs docs site, Security/DPA/SOC 2 readiness gap analysis/pentest prep, honest landing copy, design partner & customer discovery guides.
