@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import AuthUser
 from app.core.config import settings
+from app.core.metrics import refresh_queue_depth_metrics
+from app.core.tracing import inject_trace_context
 from app.db.tenant import TenantRepository
 from app.models.investigation import Investigation
 from app.services.analysis.stages import InvestigationStatus, transition_investigation_status
@@ -192,6 +194,7 @@ def enqueue_analysis_job(
 
     try:
         queue = Queue(settings.JOB_QUEUE_NAME, connection=conn)
+        trace_carrier = inject_trace_context()
         job: Job = queue.enqueue(
             "app.services.worker_tasks.run_investigation_job",
             kwargs={
@@ -203,6 +206,7 @@ def enqueue_analysis_job(
                 "force_rerun": force_rerun,
                 "request_id": request_id,
                 "job_id": assigned_job_id,
+                "trace_carrier": trace_carrier or None,
             },
             job_id=assigned_job_id,
             job_timeout=max(5, int(settings.WORKER_JOB_TIMEOUT_SECONDS)),
@@ -215,6 +219,7 @@ def enqueue_analysis_job(
                 "request_id": request_id or "",
             },
         )
+        refresh_queue_depth_metrics()
         return str(job.id)
     except HTTPException:
         release_tenant_queue_slot(tenant_id, conn)

@@ -18,6 +18,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.metrics import record_connector_outcome
 from app.db.tenant import TenantRepository
 from app.models.connector import IngestedMessage, MailConnector
 from app.services.analysis.orchestrator import (
@@ -80,6 +81,7 @@ def record_connector_error(connector: MailConnector, exc: Exception | str) -> st
     connector.consecutive_failures = int(connector.consecutive_failures or 0) + 1
     connector.last_error = summary
     connector.health_status = "error" if connector.consecutive_failures >= 3 else "degraded"
+    record_connector_outcome(connector.connector_type, "error")
     return summary
 
 
@@ -188,6 +190,7 @@ def ingest_email_for_connector(
         )
     if existing is not None:
         inv = repo.get_investigation_or_404(existing.investigation_id)
+        record_connector_outcome(source_type, "duplicate")
         return IngestOutcome(
             investigation_id=inv.id,
             external_id=inv.external_id,
@@ -255,6 +258,7 @@ def ingest_email_for_connector(
                 request_id=request_id,
                 job_id=job_id,
             )
+            record_connector_outcome(source_type, "ingested")
         except Exception:
             db.delete(ing)
             db.delete(inv)
@@ -309,6 +313,7 @@ def ingest_email_for_connector(
     )
     db.add(ing)
     db.commit()
+    record_connector_outcome(source_type, "ingested")
     return IngestOutcome(
         investigation_id=inv.id,
         external_id=inv.external_id,

@@ -10,6 +10,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.metrics import record_outbound_delivery
 
 from app.db.tenant import TenantRepository
 from app.models.investigation import Investigation
@@ -130,6 +131,7 @@ def dispatch_for_integration(
     )
     db.add(log)
     _record_delivery_health(integration, ok=result.ok, error_summary=result.error_summary)
+    record_outbound_delivery(integration.integration_type, log.status)
     db.flush()
     return log
 

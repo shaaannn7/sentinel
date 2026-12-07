@@ -1,0 +1,67 @@
+groups:
+  - name: sentinel.operations
+    rules:
+      - alert: SentinelApiHigh5xxRate
+        expr: |
+          (
+            sum(rate(sentinel_http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(sentinel_http_requests_total[5m])), 1e-6)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SENTINEL API 5xx error rate exceeds 5%"
+          description: "More than 5% of API requests returned HTTP 5xx over the last 5 minutes."
+
+      - alert: SentinelQueueBacklogHigh
+        expr: sentinel_queue_depth{state="queued"} > 250
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SENTINEL RQ analysis queue backlog elevated"
+          description: "Queued analysis jobs exceeded 250 for 10 minutes on {{ $labels.queue_name }}. Scale worker replicas or inspect provider stalls."
+
+      - alert: SentinelDeadLetterJobsGrowing
+        expr: increase(sentinel_queue_depth{state="failed"}[15m]) > 5 or sentinel_queue_depth{state="failed"} > 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SENTINEL dead-letter job queue is accumulating failures"
+          description: "Failed RQ jobs are accumulating on {{ $labels.queue_name }}."
+
+      - alert: SentinelInvestigationFailureRateHigh
+        expr: |
+          (
+            sum(rate(sentinel_investigations_total{status="failed"}[10m]))
+            /
+            clamp_min(sum(rate(sentinel_investigations_total[10m])), 1e-6)
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "SENTINEL investigation pipeline failure rate above 10%"
+          description: "Investigations failing at worker or synchronous pipeline above threshold."
+
+      - alert: SentinelProviderCircuitOpenOrFailing
+        expr: |
+          sum by (provider) (rate(sentinel_provider_requests_total{outcome=~"circuit_open|failed"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "External provider resilience failures for {{ $labels.provider }}"
+          description: "Circuit breaker open or sustained provider failures detected; deterministic pipeline remains online."
+
+      - alert: SentinelConnectorSyncErrors
+        expr: sum by (connector_type) (rate(sentinel_connector_sync_total{outcome="error"}[10m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mail connector error rate elevated ({{ $labels.connector_type }})"
+          description: "Read-only mail connector sync failures detected. Check credentials and upstream mail APIs."

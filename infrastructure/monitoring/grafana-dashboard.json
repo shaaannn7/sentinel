@@ -1,0 +1,110 @@
+{
+  "title": "SENTINEL Operations & Threat Pipeline",
+  "uid": "sentinel-ops-v1",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["sentinel", "email-security", "operations"],
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API Request Rate by Route & Status",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (route, status_code) (rate(sentinel_http_requests_total[5m]))",
+          "legendFormat": "{{route}} [{{status_code}}]"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "API p95 Request Latency (seconds)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(sentinel_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{route}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "RQ Queue Depth & Dead-Letter Jobs",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "sentinel_queue_depth",
+          "legendFormat": "{{queue_name}} ({{state}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Investigation Throughput by Status & Verdict",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum by (status, verdict) (rate(sentinel_investigations_total[5m]))",
+          "legendFormat": "{{status}} / {{verdict}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Analysis Stage p95 Duration (seconds)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, stage) (rate(sentinel_investigation_stage_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{stage}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "External Provider Outcomes & Errors",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "expr": "sum by (provider, outcome) (rate(sentinel_provider_requests_total[5m]))",
+          "legendFormat": "{{provider}} ({{outcome}})"
+        },
+        {
+          "expr": "sum by (provider, error_type) (rate(sentinel_provider_errors_total[5m]))",
+          "legendFormat": "err {{provider}}:{{error_type}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Connector Sync & Outbound Delivery Rates",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum by (connector_type, outcome) (rate(sentinel_connector_sync_total[5m]))",
+          "legendFormat": "connector:{{connector_type}} ({{outcome}})"
+        },
+        {
+          "expr": "sum by (integration_type, outcome) (rate(sentinel_outbound_delivery_total[5m]))",
+          "legendFormat": "outbound:{{integration_type}} ({{outcome}})"
+        },
+        {
+          "expr": "sum by (resource_type) (increase(sentinel_retention_purged_total[1h]))",
+          "legendFormat": "purged:{{resource_type}}"
+        }
+      ]
+    }
+  ]
+}

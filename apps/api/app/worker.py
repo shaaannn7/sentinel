@@ -15,6 +15,7 @@ from rq import Worker
 from app.brain.ml.classifier import BrainClassifier
 from app.core.config import settings, validate_runtime_security
 from app.core.logging import setup_logging
+from app.core.tracing import configure_tracing
 from app.db.session import ensure_local_schema
 from app.services import worker_tasks  # noqa: F401
 from app.services.queue import get_redis_connection
@@ -37,6 +38,7 @@ def main() -> None:
         json_format=settings.LOG_FORMAT.strip().lower() == "json",
     )
     logger = logging.getLogger("sentinel.worker")
+    configure_tracing()
     ensure_local_schema()
     validate_runtime_security(bind_host=settings.APP_HOST)
     preload_worker_runtime(logger)

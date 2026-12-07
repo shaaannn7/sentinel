@@ -13,6 +13,8 @@ from typing import Any, Callable, Optional, TypeVar, cast
 import httpx
 
 from app.core.config import settings
+from app.core.metrics import record_provider_attempt
+from app.core.tracing import start_span
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -194,27 +196,35 @@ def run_with_resilience(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> T:
     """Execute operation with circuit breaker check, full-jitter exponential backoff, and Retry-After respect."""
-    breaker.allow_request()
+    try:
+        breaker.allow_request()
+    except CircuitBreakerOpenError as exc:
+        record_provider_attempt(breaker.name, "circuit_open", error_type=type(exc).__name__)
+        raise
     retries = max(0, int(max_retries if max_retries is not None else settings.PROVIDER_RETRY_ATTEMPTS))
     base = max(0.0, float(base_delay_seconds if base_delay_seconds is not None else settings.PROVIDER_RETRY_BASE_SECONDS))
 
     last_exc: Exception | None = None
-    for attempt in range(retries + 1):
-        try:
-            result = operation()
-            breaker.record_success()
-            return result
-        except Exception as exc:
-            last_exc = exc
-            breaker.record_failure()
-            if attempt >= retries or not _is_retryable_status(exc):
-                raise
-            retry_after = _parse_retry_after(exc)
-            # Full-jitter exponential backoff respects Retry-After floor when provided.
-            backoff = random.uniform(0.0, base * (2**attempt))  # noqa: S311 - non-crypto jitter backoff
-            delay = max(retry_after, backoff) if retry_after is not None else backoff
-            if delay > 0:
-                sleep_fn(delay)
+    with start_span(f"sentinel.provider.{breaker.name}", attributes={"sentinel.provider": breaker.name}):
+        for attempt in range(retries + 1):
+            try:
+                result = operation()
+                breaker.record_success()
+                record_provider_attempt(breaker.name, "success")
+                return result
+            except Exception as exc:
+                last_exc = exc
+                breaker.record_failure()
+                if attempt >= retries or not _is_retryable_status(exc):
+                    record_provider_attempt(breaker.name, "failed", error_type=type(exc).__name__)
+                    raise
+                record_provider_attempt(breaker.name, "retry", error_type=type(exc).__name__)
+                retry_after = _parse_retry_after(exc)
+                # Full-jitter exponential backoff respects Retry-After floor when provided.
+                backoff = random.uniform(0.0, base * (2**attempt))  # noqa: S311 - non-crypto jitter backoff
+                delay = max(retry_after, backoff) if retry_after is not None else backoff
+                if delay > 0:
+                    sleep_fn(delay)
     if last_exc is not None:
         raise last_exc
     raise RuntimeError("Provider resilience loop exited without result or exception")

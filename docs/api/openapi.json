@@ -8463,7 +8463,7 @@
     },
     "/ready": {
       "get": {
-        "description": "Readiness probe \u2014 verifies required dependencies are reachable.",
+        "description": "Deep readiness probe verifying database, Alembic migrations, Redis, and worker queue state.",
         "operationId": "readiness_check_ready_get",
         "responses": {
           "200": {

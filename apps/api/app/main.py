@@ -28,6 +28,8 @@ from app.core.logging import (
     set_tenant_id,
     setup_logging,
 )
+from app.core.metrics import record_http_request
+from app.core.tracing import configure_tracing, start_span
 from app.db.base import Base
 from app.db.session import engine
 from app.db.tenant import ensure_default_organization
@@ -80,6 +82,7 @@ async def lifespan(_app: FastAPI):
     except Exception:
         db_has_active_keys = False
     validate_runtime_security(bind_host=settings.APP_HOST, db_has_active_keys=db_has_active_keys)
+    configure_tracing()
     logger.info("SENTINEL backend initialized successfully (score_version=%s)", settings.SCORE_VERSION)
     yield
 
@@ -122,22 +125,47 @@ async def request_context_and_security_headers(request: Request, call_next):
     tenant_token = set_tenant_id(None)
     job_token = set_job_id(None)
     started = time.perf_counter()
+    status_code = 500
+    response: Response | None = None
 
     try:
-        response: Response = await call_next(request)
-        duration_ms = int((time.perf_counter() - started) * 1000)
+        with start_span(
+            f"HTTP {request.method}",
+            attributes={
+                "http.method": request.method,
+                "url.path": request.url.path,
+                "sentinel.request_id": req_id,
+            },
+        ) as span:
+            response = await call_next(request)
+            status_code = response.status_code
+            if span.is_recording():
+                span.set_attribute("http.status_code", status_code)
+                tenant_val = getattr(request.state, "tenant_id", None)
+                if tenant_val:
+                    span.set_attribute("sentinel.tenant_id", str(tenant_val))
+    finally:
+        duration_seconds = time.perf_counter() - started
+        duration_ms = int(duration_seconds * 1000)
+        matched_route = request.scope.get("route")
+        route_label = getattr(matched_route, "path", None)
+        if not route_label:
+            route_label = request.url.path if request.url.path in {"/health", "/ready", "/metrics"} else "unmatched"
+        record_http_request(request.method, route_label, status_code, duration_seconds)
         logger.info(
             "http_request method=%s path=%s status=%d duration_ms=%d request_id=%s",
             request.method,
             request.url.path,
-            response.status_code,
+            status_code,
             duration_ms,
             req_id,
         )
-    finally:
         reset_job_id(job_token)
         reset_tenant_id(tenant_token)
         reset_request_id(req_token)
+
+    if response is None:
+        raise RuntimeError("Request pipeline exited without producing a response")
 
     response.headers["X-Request-ID"] = req_id
     response.headers.setdefault("X-Content-Type-Options", "nosniff")

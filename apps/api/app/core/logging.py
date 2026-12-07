@@ -141,6 +141,19 @@ class JSONFormatter(logging.Formatter):
         job_id = getattr(record, "job_id", None) or get_job_id()
         if job_id and job_id != "-":
             log_obj["job_id"] = job_id
+        trace_id = getattr(record, "trace_id", None)
+        span_id = getattr(record, "span_id", None)
+        if not trace_id:
+            try:
+                from app.core.tracing import current_trace_ids
+
+                trace_id, span_id = current_trace_ids()
+            except Exception:
+                trace_id, span_id = None, None
+        if trace_id:
+            log_obj["trace_id"] = trace_id
+        if span_id:
+            log_obj["span_id"] = span_id
         if hasattr(record, "investigation_id"):
             log_obj["investigation_id"] = record.investigation_id
         if record.exc_info:

@@ -23,6 +23,8 @@ from app.core.logging import (
     set_request_id,
     set_tenant_id,
 )
+from app.core.metrics import record_investigation_outcome, refresh_queue_depth_metrics
+from app.core.tracing import extract_trace_context, start_span
 from app.db.session import SessionLocal
 from app.models.investigation import Investigation
 from app.services.analysis.orchestrator import (
@@ -271,6 +273,7 @@ def execute_investigation_pipeline(
             transition_investigation_status(inv, InvestigationStatus.COMPLETED, request_id=request_id)
 
         db.commit()
+        record_investigation_outcome(inv.status, inv.verdict, source="worker")
         from app.services.outbound.dispatcher import trigger_post_analysis_outbound
 
         trigger_post_analysis_outbound(db, inv)
@@ -304,6 +307,7 @@ def execute_investigation_pipeline(
                 },
             )
             db.commit()
+        record_investigation_outcome(InvestigationStatus.FAILED.value, "error", source="worker")
         if ephemeral_raw:
             _cleanup_ephemeral_file(raw_path)
         return {"status": InvestigationStatus.FAILED.value, "error_class": type(non_retryable_exc).__name__}
@@ -337,6 +341,8 @@ def execute_investigation_pipeline(
                     },
                 )
             db.commit()
+        if is_final:
+            record_investigation_outcome(InvestigationStatus.FAILED.value, "error", source="worker")
         if ephemeral_raw and is_final:
             _cleanup_ephemeral_file(raw_path)
         raise
@@ -356,12 +362,14 @@ def run_investigation_job(
     force_rerun: bool = False,
     request_id: str | None = None,
     job_id: str | None = None,
+    trace_carrier: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """RQ worker entrypoint executing an investigation with rlimits, request_id, and fairness accounting."""
     apply_worker_resource_limits()
     token = set_request_id(request_id)
     tenant_token = set_tenant_id(tenant_id)
     job_token = set_job_id(job_id)
+    parent_ctx = extract_trace_context(trace_carrier)
     conn = None
     active_acquired = False
     retry_exhausted = True
@@ -385,23 +393,34 @@ def run_investigation_job(
             conn = None
 
         SessionFactory = _resolve_session_factory()
-        with SessionFactory() as db:
-            return execute_investigation_pipeline(
-                db,
-                investigation_id=investigation_id,
-                tenant_id=tenant_id,
-                raw_path=staging_path,
-                ephemeral_raw=ephemeral_raw,
-                run_enrichment=run_enrichment,
-                force_rerun=force_rerun,
-                request_id=request_id,
-                job_id=job_id,
-                retry_exhausted=retry_exhausted,
-            )
+        with start_span(
+            "sentinel.worker.investigation",
+            parent_context=parent_ctx,
+            attributes={
+                "sentinel.investigation_id": investigation_id,
+                "sentinel.tenant_id": tenant_id,
+                "sentinel.request_id": request_id or "",
+                "sentinel.job_id": job_id or "",
+            },
+        ):
+            with SessionFactory() as db:
+                return execute_investigation_pipeline(
+                    db,
+                    investigation_id=investigation_id,
+                    tenant_id=tenant_id,
+                    raw_path=staging_path,
+                    ephemeral_raw=ephemeral_raw,
+                    run_enrichment=run_enrichment,
+                    force_rerun=force_rerun,
+                    request_id=request_id,
+                    job_id=job_id,
+                    retry_exhausted=retry_exhausted,
+                )
     finally:
         if active_acquired and conn is not None:
             release_tenant_active_slot(tenant_id, conn)
         release_tenant_queue_slot(tenant_id, conn)
+        refresh_queue_depth_metrics()
         reset_job_id(job_token)
         reset_tenant_id(tenant_token)
         reset_request_id(token)

@@ -183,6 +183,14 @@ export interface HealthResponse {
 export interface ReadyResponse {
   status?: string;
   ready: boolean;
+  db?: string;
+  redis?: string;
+  migrations?: string;
+  queue?: {
+    mode: string;
+    queued: number;
+    failed: number;
+  };
   checks: Record<string, boolean | string>;
 }
 

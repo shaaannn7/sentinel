@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import logging
 from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.metrics import record_investigation_outcome, record_stage_duration
+from app.core.tracing import start_span
 from app.models.analysis import AnalysisStage, Evidence, Finding, TimelineEvent
 from app.models.email_artifact import (
     ArtifactAttachment as DBAttachment,
@@ -61,18 +63,25 @@ def run(
     for function, stage in zip(functions, stage_names, strict=True):
         started = datetime.now(timezone.utc)
         logger.info("analysis_stage_started", extra={"investigation_id": investigation_id, "stage": stage})
-        try:
-            result = function(parsed)
-        except Exception as exc:  # an analyzer must not take down the investigation
-            logger.exception("analysis_stage_failed", extra={"investigation_id": investigation_id, "stage": stage})
-            result = AnalyzerResult(stage=stage, success=False, errors=[str(exc)])
+        with start_span(
+            "sentinel.analysis.stage",
+            attributes={"sentinel.stage": stage, "sentinel.investigation_id": investigation_id or ""},
+        ):
+            try:
+                result = function(parsed)
+            except Exception as exc:  # an analyzer must not take down the investigation
+                logger.exception("analysis_stage_failed", extra={"investigation_id": investigation_id, "stage": stage})
+                result = AnalyzerResult(stage=stage, success=False, errors=[str(exc)])
+        finished = datetime.now(timezone.utc)
+        outcome = "completed" if result.success else "failed"
+        record_stage_duration(stage, outcome, (finished - started).total_seconds())
         results.append(result)
         logger.info("analysis_stage_completed", extra={"investigation_id": investigation_id, "stage": stage,
-                                                       "status": "completed" if result.success else "failed",
-                                                       "duration_ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000)})
+                                                       "status": outcome,
+                                                       "duration_ms": int((finished - started).total_seconds() * 1000)})
         all_findings.extend(result.findings)
         all_evidence.extend(result.evidence)
-        stage_records.append((stage, result, started, datetime.now(timezone.utc)))
+        stage_records.append((stage, result, started, finished))
     all_evidence = unique_evidence(all_evidence, namespace=investigation_id)
     score = calculate(all_findings, len(all_evidence), parsed)
     timeline = build(parsed, results)
@@ -366,5 +375,6 @@ def create_investigation_records(
         replace_existing=False,
     )
     run(parsed, investigation_id=investigation_id, db=db, tenant_id=tenant_id)
+    record_investigation_outcome(investigation.status, investigation.verdict, source="sync")
 
     return investigation, artifact
