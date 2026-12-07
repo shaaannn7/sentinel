@@ -33,17 +33,17 @@ Run directly against the included phishing fixture using local SQLite storage:
 |        Subject:  Urgent verification                                         |
 |         Sender:  notice@paypa1-example.test                                  |
 |        Verdict:   🚨 MALICIOUS                                               |
-|     Risk Score:  [HIGH RISK] █████████████░░░░░░░░░░░ 55/100                 |
+|     Risk Score:  [HIGH RISK] █████████████░░░░░░░░░░░ 56/100                 |
 |     Confidence:  66.7% (MEDIUM)                                              |
 |         Status:  COMPLETED                                                   |
-|        Summary:  Malicious assessment (55/100, medium confidence). 6         |
+|        Summary:  Malicious assessment (56/100, medium confidence). 6         |
 |                  evidence-backed finding(s); evidence completeness 67%.      |
 |                  Advisory Brain v2: malicious (70/100, high confidence).     |
 +------------------------------------------------------------------------------+
 +------------------- 📊 Score Breakdown --------------------+
 | Category       |   Points | Weight                    |
 | AUTHENTICATION |   25 pts | ■■■■■■■■■■■■■■■■■■■■■■■■■ |
-| DOMAIN         | 15.0 pts | ■■■■■■■■■■■■■■■           |
+| DOMAIN         | 16.0 pts | ■■■■■■■■■■■■■■■■           |
 | CONTENT        | 15.0 pts | ■■■■■■■■■■■■■■■           |
 +-----------------------------------------------------------+
 ```
@@ -61,8 +61,8 @@ Drill into the advisory Brain ML features and rule signals on the persisted inve
 **Prerequisites:** Python `3.12+` (`numpy==2.5.5` and `scipy==1.18.1` require Python `>=3.12`).
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate && pip install -r apps/api/requirements.txt
-./sentinel analyze apps/api/app/tests/fixtures/phishing-like.eml
+python3 -m venv .venv && source .venv/bin/activate && pip install --no-deps --require-hashes -r apps/api/requirements.lock
+./sentinel --no-banner analyze apps/api/app/tests/fixtures/phishing-like.eml
 ./sentinel list -n 10
 ```
 
@@ -82,11 +82,11 @@ Launch the interactive TUI or watch a dropbox directory for `.eml` files:
 - **Security engineers** needing reproducible, evidence-backed phishing forensics via CLI (`./sentinel`) or REST API (`/api/v1/investigations`).
 - **Detection engineers** benchmarking deterministic header/URL/attachment rules alongside integrity-verified `.skops` ML models.
 
-**Not ready out of the box yet (tracked on the [Roadmap](docs/implementation-progress.md)):**
-- Multi-tenant enterprise isolation, OIDC/SSO login, and compliance audit logs (**Phase 3**).
-- Async Redis worker queue for high-volume bursts (**Phase 4**).
-- Managed Microsoft 365 / Gmail / IMAP inbox connectors (**Phase 5**).
-- Production-grade Web Console overhaul (**Phase 8** — `apps/web` compiles and passes unit tests today, but still retains demo fallbacks and pre-upgrade Next.js 14 dependencies).
+**Shipped today (see [docs/implementation-progress.md](docs/implementation-progress.md) and [docs/index.md](docs/index.md)):**
+- Multi-tenant organization isolation (`TenantRepository` + PostgreSQL RLS), 4-tier RBAC, OIDC SSO, TOTP MFA, HttpOnly/CSRF cookies, and immutable audit log exports.
+- Durable Redis + RQ asynchronous worker pool with per-tenant backpressure, DLQ/requeue, SSE progress streams, and external provider circuit breakers.
+- Read-only Microsoft 365 Graph, Google Workspace Gmail, TLS IMAP, and phishing intake connectors backed by AES-256-GCM envelope encryption, plus Slack/Teams/Webhook/Jira/ServiceNow/STIX/CEF/JSONL integrations.
+- Transparent deterministic rule catalog (`rule_id` + rationale), per-tenant opt-in third-party AI toggle (`allow_third_party_ai=false` default), Prometheus `/metrics`, OpenTelemetry tracing, and Next.js 16 Analyst & Admin Console.
 
 ---
 
@@ -96,9 +96,9 @@ SENTINEL is built around **three surfaces** over one deterministic engine:
 
 | Surface | Path | Current Status | Purpose |
 | --- | --- | --- | --- |
-| **Terminal CLI** | [sentinel](sentinel), [cli.py](apps/api/cli.py) | **Shipped** | Rich investigations dashboard, local SQLite analysis, folder watcher, `explain`, JSON/HTML export |
-| **FastAPI Backend** | [apps/api](apps/api) | **Shipped (Hardened)** | Role-authenticated REST API, bounded MIME parser, Postgres/SQLite store, advisory `.skops` ML & evidence-only AI |
-| **Web Console** | [apps/web](apps/web) | **Prototype (Phase 8 target)** | Next.js investigation upload/detail/list UI with sandboxed email viewer and API key entry |
+| **Terminal CLI** | [sentinel](sentinel), [cli.py](apps/api/cli.py), [app/cli.py](apps/api/app/cli.py) | **Shipped** | Rich investigations dashboard, local SQLite analysis, folder watcher, `explain`, operational `purge-expired`, JSON/HTML export |
+| **FastAPI Backend & RQ Worker** | [apps/api](apps/api) | **Shipped (Hardened)** | Role-authenticated REST API, bounded MIME parser, Postgres/SQLite store, RQ async worker, advisory `.skops` ML & opt-in AI |
+| **Web Console** | [apps/web](apps/web) | **Shipped (Next.js 16)** | Runtime-proxied console with cookie/OIDC/TOTP sessions, server-filtered queue, SSE updates, interactive graph, sandboxed viewer, and Admin Console |
 
 ---
 
@@ -131,10 +131,14 @@ sentinel/
 │   │   ├── app/services/         # bounded email_parser, deterministic analyzers, scoring, AI
 │   │   ├── app/brain/            # skops ML ensemble, manifest pin, isolated threat memory
 │   │   └── app/tests/            # unit, security, ML integrity, hostile-input & fuzz tests
-│   └── web/                      # Next.js analyst console (Phase 8 production overhaul target)
-├── infrastructure/k8s/helm-chart/# Hardened Kubernetes Helm chart
-├── docs/                         # Architecture, API contract, ML validation, security, ADRs
-├── docker-compose.yml            # Local Postgres + authenticated Redis + read-only API/Web
+│   └── web/                      # Next.js 16 analyst & admin console
+├── infrastructure/
+│   ├── k8s/helm-chart/           # Hardened Kubernetes Helm chart
+│   └── monitoring/               # Grafana dashboard & Prometheus alerts
+├── docs/                         # MkDocs documentation, ADRs, API contract, runbooks, eval
+├── docker-compose.yml            # Local stack (+ monitoring profile & migrate hook)
+├── docker-compose.prod.yml       # Hardened production Docker Compose overlay
+├── mkdocs.yml                    # Documentation site configuration (`mkdocs build --strict`)
 └── sentinel                      # CLI launcher
 ```
 

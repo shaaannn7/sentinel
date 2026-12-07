@@ -1,0 +1,66 @@
+site_name: SENTINEL Documentation
+site_description: Evidence-first email threat detection and forensic investigation platform
+site_dir: site
+docs_dir: docs
+use_directory_urls: false
+strict: true
+
+theme:
+  name: material
+  palette:
+    scheme: slate
+    primary: indigo
+    accent: cyan
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+nav:
+  - Home:
+      - Overview & Quick Start: index.md
+      - Capability Status: implementation-progress.md
+      - FAQ: faq.md
+  - Architecture:
+      - System Overview: architecture/overview.md
+      - Analysis Pipeline: architecture/system.md
+      - Data Flow: architecture/data-flow.md
+      - Async Queue & Workers: architecture/async-pipeline.md
+      - Multi-Tenancy: architecture/multitenancy.md
+      - Mail Ingestion: architecture/mail-ingestion.md
+      - Outbound Integrations: architecture/outbound-integrations.md
+      - Web Console: architecture/web-console.md
+  - Deployment & Operations:
+      - Docker Compose: deployment/docker-compose.md
+      - Kubernetes (Helm): deployment/kubernetes-production.md
+      - Logging & Redaction: operations/logging-and-redaction.md
+      - Metrics, Tracing & Readiness: operations/metrics-and-tracing.md
+      - Runbooks:
+          - Queue Backlog & Failures: operations/runbooks/queue-backlog.md
+          - Connector Auth Failure: operations/runbooks/connector-auth-failure.md
+          - External Provider Outage: operations/runbooks/provider-outage.md
+          - Database Saturation: operations/runbooks/db-saturation.md
+          - Security Incident Response: operations/runbooks/security-incident.md
+  - Mail Connectors:
+      - Microsoft 365 Graph: connectors/microsoft-365.md
+      - Google Workspace Gmail: connectors/google-workspace.md
+      - IMAP Read-Only Polling: connectors/imap.md
+      - Report Phishing Intake: connectors/report-phishing.md
+  - API & Integrations:
+      - API Contract: api/api.md
+      - Webhooks & HMAC: integrations/webhooks.md
+      - Ticketing (Jira & ServiceNow): integrations/ticketing.md
+      - SOAR Playbook: integrations/soar-playbook.md
+  - Detection Evaluation & ML:
+      - Held-Out Benchmark & Methodology: evaluation/README.md
+      - ML Validation Notes: ML_VALIDATION.md
+      - ML Validation Report: ML_VALIDATION_REPORT.md
+  - Security & Governance:
+      - Threat Model: security/threat-model.md
+      - Uplift Ledger: uplift/LEDGER.md
+      - Uplift Baseline: uplift/BASELINE.md
+      - Decision Memos:
+          - Async Queue Architecture: decisions/async-queue-memo.md
+          - Licensing Memo: decisions/license-memo.md
+          - Naming & Trademark Memo: decisions/naming-trademark-memo.md
+      - Task Archive: history/implementation-tasks.md
