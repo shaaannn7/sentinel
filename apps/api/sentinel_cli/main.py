@@ -225,6 +225,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             defang=not args.no_defang,
         )
 
+    if cmd == "interactive":
+        from sentinel_cli.commands.interactive import run_interactive
+        return run_interactive(
+            console,
+            err_console,
+            theme=theme,
+            dispatch=main,
+            no_banner=args.no_banner,
+        )
+
     # Delegate remaining commands to legacy_cli lazily
     import cli as legacy_cli
     return int(legacy_cli.legacy_main(raw_args) or 0)

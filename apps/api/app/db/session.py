@@ -49,6 +49,15 @@ def ensure_local_schema_for_engine(target_engine) -> None:
         existing_tables = set(inspector.get_table_names())
 
     with target_engine.begin() as connection:
+        if "organizations" in existing_tables:
+            org_cols = {c["name"] for c in inspector.get_columns("organizations")}
+            if "allow_third_party_ai" not in org_cols:
+                connection.execute(
+                    text(
+                        "ALTER TABLE organizations "
+                        "ADD COLUMN allow_third_party_ai BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
         connection.execute(
             text(
                 "INSERT OR IGNORE INTO organizations "
