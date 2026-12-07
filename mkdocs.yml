@@ -63,6 +63,12 @@ nav:
       - Penetration Test Prep Pack: compliance/pentest-prep-pack.md
       - DPA Template (Draft): compliance/dpa-template.md
       - Subprocessors Template (Draft): compliance/subprocessors-template.md
+  - Product & Go-to-Market:
+      - Landing Messaging & Demo Script: product/landing-and-demo-script.md
+      - Design Partner Program: product/design-partner-program.md
+      - Pricing Hypothesis Memo: product/pricing-hypothesis-memo.md
+      - Customer Discovery Guide: product/customer-discovery-guide.md
+      - Competitive Positioning: product/competitive-positioning.md
   - Governance & History:
       - Uplift Ledger: uplift/LEDGER.md
       - Uplift Baseline: uplift/BASELINE.md
