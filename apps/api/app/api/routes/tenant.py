@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import importlib
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -22,6 +21,7 @@ from app.schemas.tenant import (
 )
 from app.services.artifact_storage import cleanup_stored_artifacts
 from app.services.audit import record_audit_log
+from app.services.retention import purge_organization_expired
 
 router = APIRouter(
     prefix="/api/v1/tenant",
@@ -99,30 +99,13 @@ def purge_expired_investigations(
     user: AuthUser = Depends(require_permission("tenant:settings")),
 ) -> RetentionPurgeResponse:
     """Purge investigations older than the organization's retention_days along with stored artifacts."""
-    repo = TenantRepository(db, user.tenant_id)
-    org = repo.require_active_organization()
-    if org.retention_days is None:
-        return RetentionPurgeResponse(deleted_investigations=0, deleted_artifacts=0, cutoff=None)
-
-    cutoff = datetime.now(timezone.utc) - timedelta(days=org.retention_days)
-    deleted_count, artifact_paths = repo.delete_expired_investigations(cutoff)
-    record_audit_log(
+    deleted_count, deleted_artifacts, cutoff = purge_organization_expired(
         db,
         tenant_id=user.tenant_id,
         action="tenant.retention_purged",
-        resource_type="organization",
-        resource_id=org.id,
         actor=user,
         request=request,
-        details={
-            "retention_days": org.retention_days,
-            "deleted_investigations": deleted_count,
-            "artifact_candidates": len(artifact_paths),
-        },
     )
-    db.commit()
-    storage_obj = getattr(importlib.import_module("app.main"), "storage", None)
-    deleted_artifacts = cleanup_stored_artifacts(storage_obj, artifact_paths)
     return RetentionPurgeResponse(
         deleted_investigations=deleted_count,
         deleted_artifacts=deleted_artifacts,

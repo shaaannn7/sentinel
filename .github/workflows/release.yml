@@ -1,0 +1,77 @@
+name: Release Artifacts, Container Images & SBOM
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+jobs:
+  release-artifacts:
+    name: Build Wheel, Images, SBOMs, Scan & Checksums
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Audit pinned Python dependencies and export CycloneDX SBOM
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip build
+          pip install --no-cache-dir --no-deps --require-hashes -r requirements.lock
+          pip install --no-cache-dir -r requirements-dev.txt
+          pip-audit -r requirements.txt --strict
+          pip-audit -r requirements.lock --no-deps --disable-pip -f cyclonedx-json -o ../../sbom-api.cdx.json
+
+      - name: Build API Python distribution artifact
+        working-directory: apps/api
+        run: |
+          python -m build --wheel --outdir ../../dist
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API & Web container images locally for scan & digest
+        run: |
+          docker build -t sentinel-api:${{ github.ref_name }} apps/api
+          docker build -t sentinel-web:${{ github.ref_name }} apps/web
+
+      - name: Vulnerability scan API image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: 'sentinel-api:${{ github.ref_name }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+      - name: Vulnerability scan Web image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: 'sentinel-web:${{ github.ref_name }}'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+      - name: Generate Release Checksums
+        run: |
+          sha256sum dist/*.whl sbom-api.cdx.json apps/api/requirements.lock > dist/CHECKSUMS.txt
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-release-${{ github.ref_name }}
+          path: |
+            dist/
+            sbom-api.cdx.json

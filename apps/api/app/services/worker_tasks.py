@@ -490,3 +490,33 @@ def run_connector_sync_job(
     finally:
         reset_tenant_id(tenant_token)
         reset_request_id(token)
+
+
+def run_retention_purge_job(
+    *,
+    tenant_id: str | None = None,
+    request_id: str | None = None,
+    job_id: str | None = None,
+) -> dict[str, Any]:
+    """RQ/scheduled worker entrypoint enforcing per-tenant retention policies cleanly."""
+    from app.services.retention import run_scheduled_retention_purge
+
+    token = set_request_id(request_id)
+    tenant_token = set_tenant_id(tenant_id)
+    job_token = set_job_id(job_id)
+    try:
+        with start_span(
+            "sentinel.worker.retention_purge",
+            attributes={"sentinel.tenant_id": tenant_id or "all", "sentinel.request_id": request_id or ""},
+        ):
+            SessionFactory = _resolve_session_factory()
+            with SessionFactory() as db:
+                return run_scheduled_retention_purge(
+                    db,
+                    tenant_id=tenant_id,
+                    request_id=request_id,
+                )
+    finally:
+        reset_job_id(job_token)
+        reset_tenant_id(tenant_token)
+        reset_request_id(token)
