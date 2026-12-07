@@ -4,6 +4,7 @@ metadata:
   name: {{ include "sentinel.fullname" . }}-api
   labels:
     {{- include "sentinel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
 spec:
   replicas: {{ .Values.api.replicaCount }}
   selector:
@@ -15,6 +16,10 @@ spec:
       labels:
         {{- include "sentinel.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: api
+      {{- with .Values.api.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       {{- with .Values.api.securityContext }}
       securityContext:
@@ -49,8 +54,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "sentinel.secretName" . }}
                   key: REDIS_URL
+            - name: JOB_QUEUE_MODE
+              value: {{ .Values.worker.env.JOB_QUEUE_MODE | quote }}
             - name: AUTH_ENFORCE
               value: {{ .Values.api.env.AUTH_ENFORCE | quote }}
+            - name: COOKIE_SECURE
+              value: {{ .Values.api.env.COOKIE_SECURE | quote }}
             - name: ADMIN_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -68,6 +77,17 @@ spec:
                   name: {{ include "sentinel.secretName" . }}
                   key: VIEWER_API_KEY
                   optional: true
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: JWT_SECRET
+            - name: CREDENTIALS_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: CREDENTIALS_MASTER_KEY
+                  optional: true
             - name: LLM_PROVIDER
               value: {{ .Values.api.env.LLM_PROVIDER | quote }}
             - name: LLM_MOCK_ENABLED
@@ -80,6 +100,16 @@ spec:
               value: {{ .Values.api.env.MAX_UPLOAD_SIZE | quote }}
             - name: CORS_ORIGINS
               value: {{ .Values.api.env.CORS_ORIGINS | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.api.env.LOG_LEVEL | quote }}
+            - name: LOG_FORMAT
+              value: {{ .Values.api.env.LOG_FORMAT | quote }}
+            - name: OTEL_ENABLED
+              value: {{ .Values.api.env.OTEL_ENABLED | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.api.env.OTEL_SERVICE_NAME | quote }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.api.env.OTEL_EXPORTER_OTLP_ENDPOINT | quote }}
           livenessProbe:
             httpGet:
               path: /health

@@ -2,20 +2,43 @@ nameOverride: ""
 fullnameOverride: ""
 
 secrets:
-  # Set existingSecret to reference a pre-provisioned Secret containing:
+  # Set existingSecret to reference a pre-provisioned Kubernetes Secret (e.g. from External Secrets / KMS) containing:
   # POSTGRES_PASSWORD, REDIS_PASSWORD, DATABASE_URL, REDIS_URL,
-  # ADMIN_API_KEY, ANALYST_API_KEY, VIEWER_API_KEY.
+  # ADMIN_API_KEY, ANALYST_API_KEY, VIEWER_API_KEY, JWT_SECRET, CREDENTIALS_MASTER_KEY.
   existingSecret: ""
+  jwtSecret: ""
+  credentialsMasterKey: ""
+  credentialsMasterKeyPrevious: ""
+
+externalDatabase:
+  # Required when postgres.enabled=false and secrets.existingSecret is empty.
+  url: ""
+
+externalRedis:
+  # Required when redis.enabled=false and secrets.existingSecret is empty.
+  url: ""
+
+migrations:
+  enabled: true
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 600
+
+networkPolicy:
+  enabled: true
 
 api:
   replicaCount: 2
   image:
     repository: sentinel/api
-    tag: latest
+    tag: 0.1.0
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 8000
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: "/metrics"
+    prometheus.io/port: "8000"
   secrets:
     adminApiKey: ""
     analystApiKey: ""
@@ -23,12 +46,18 @@ api:
   env:
     APP_HOST: "0.0.0.0"
     AUTH_ENFORCE: "true"
+    COOKIE_SECURE: "true"
     LLM_PROVIDER: mock
     LLM_MOCK_ENABLED: "false"
     THREAT_INTEL_PROVIDER: mock
     DEMO_MODE: "false"
     MAX_UPLOAD_SIZE: "10485760"
-    CORS_ORIGINS: "http://localhost:3000"
+    CORS_ORIGINS: "https://sentinel.example.com"
+    LOG_LEVEL: "INFO"
+    LOG_FORMAT: "json"
+    OTEL_ENABLED: "false"
+    OTEL_SERVICE_NAME: "sentinel-api"
+    OTEL_EXPORTER_OTLP_ENDPOINT: ""
   resources:
     limits:
       cpu: 1000m
@@ -40,6 +69,7 @@ api:
     runAsNonRoot: true
     runAsUser: 10001
     runAsGroup: 10001
+    fsGroup: 10001
   containerSecurityContext:
     allowPrivilegeEscalation: false
     readOnlyRootFilesystem: true
@@ -49,8 +79,14 @@ api:
 
 worker:
   replicaCount: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
   env:
     JOB_QUEUE_MODE: "redis"
+    OTEL_SERVICE_NAME: "sentinel-worker"
   resources:
     limits:
       cpu: 1000m
@@ -63,13 +99,14 @@ web:
   replicaCount: 2
   image:
     repository: sentinel/web
-    tag: latest
+    tag: 0.1.0
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 3000
   env:
-    NEXT_PUBLIC_API_URL: http://api:8000
+    NEXT_PUBLIC_API_URL: ""
+    BACKEND_INTERNAL_URL: ""
   resources:
     limits:
       cpu: 500m
@@ -81,6 +118,7 @@ web:
     runAsNonRoot: true
     runAsUser: 1000
     runAsGroup: 1000
+    fsGroup: 1000
   containerSecurityContext:
     allowPrivilegeEscalation: false
     readOnlyRootFilesystem: true
@@ -97,6 +135,16 @@ postgres:
   user: sentinel
   database: sentinel
   password: ""
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
   storage:
     size: 10Gi
   resources:
@@ -114,6 +162,16 @@ redis:
     tag: 7-alpine
     pullPolicy: IfNotPresent
   password: ""
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
   resources:
     limits:
       cpu: 500m

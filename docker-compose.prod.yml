@@ -1,0 +1,99 @@
+# Production Docker Compose overlay.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Production hardening overrides:
+# - Requires explicit JWT_SECRET and CREDENTIALS_MASTER_KEY
+# - Removes host port exposure from Postgres and Redis (internal bridge only)
+# - Enforces DEMO_MODE=false, AUTH_ENFORCE=true, COOKIE_SECURE=true, LOG_FORMAT=json
+# - Enables bounded json-file logging and restart=unless-stopped across services
+
+services:
+  api:
+    restart: unless-stopped
+    environment:
+      AUTH_ENFORCE: "true"
+      DEMO_MODE: "false"
+      COOKIE_SECURE: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: "json"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in production}
+      CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:?CREDENTIALS_MASTER_KEY must be set in production}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  worker:
+    restart: unless-stopped
+    environment:
+      AUTH_ENFORCE: "true"
+      DEMO_MODE: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: "json"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in production}
+      CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:?CREDENTIALS_MASTER_KEY must be set in production}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+
+  web:
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      BACKEND_INTERNAL_URL: http://api:8000
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1024M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+
+  redis:
+    restart: unless-stopped
+    ports: !reset []
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "25m"
+        max-file: "5"

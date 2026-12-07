@@ -4,6 +4,7 @@ metadata:
   name: {{ include "sentinel.fullname" . }}-web
   labels:
     {{- include "sentinel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
 spec:
   replicas: {{ .Values.web.replicaCount }}
   selector:
@@ -35,17 +36,19 @@ spec:
           env:
             - name: NEXT_TELEMETRY_DISABLED
               value: "1"
+            - name: BACKEND_INTERNAL_URL
+              value: {{ default (printf "http://%s-api:%d" (include "sentinel.fullname" .) (.Values.api.service.port | int)) .Values.web.env.BACKEND_INTERNAL_URL | quote }}
             - name: NEXT_PUBLIC_API_URL
               value: {{ .Values.web.env.NEXT_PUBLIC_API_URL | quote }}
           livenessProbe:
             httpGet:
-              path: /
+              path: /api/health
               port: http
             initialDelaySeconds: 15
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /
+              path: /api/ready
               port: http
             initialDelaySeconds: 5
             periodSeconds: 5

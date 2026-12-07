@@ -1,4 +1,27 @@
 services:
+  migrate:
+    build:
+      context: apps/api
+      dockerfile: Dockerfile
+    container_name: sentinel-migrate
+    command: ["alembic", "upgrade", "head"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      DATABASE_URL: postgresql+psycopg2://sentinel:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/sentinel
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - sentinel-net
+    restart: "no"
+
   api:
     build:
       context: apps/api
@@ -19,10 +42,14 @@ services:
       APP_HOST: 0.0.0.0
       DATABASE_URL: postgresql+psycopg2://sentinel:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/sentinel
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set}@redis:6379/0
+      JOB_QUEUE_MODE: ${JOB_QUEUE_MODE:-redis}
       AUTH_ENFORCE: ${AUTH_ENFORCE:-true}
       ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set}
       ANALYST_API_KEY: ${ANALYST_API_KEY:?ANALYST_API_KEY must be set}
       VIEWER_API_KEY: ${VIEWER_API_KEY:?VIEWER_API_KEY must be set}
+      JWT_SECRET: ${JWT_SECRET:-dev-local-jwt-secret-change-in-production-32bytes}
+      CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MOCK_ENABLED: ${LLM_MOCK_ENABLED:-false}
@@ -30,7 +57,14 @@ services:
       DEMO_MODE: ${DEMO_MODE:-false}
       MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-10485760}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-sentinel-api}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -38,16 +72,16 @@ services:
     volumes:
       - upload_data:/tmp/sentinel/uploads
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/ready"]
       interval: 10s
       timeout: 5s
-      retries: 3
+      retries: 5
     networks:
       - sentinel-net
     deploy:
       resources:
         limits:
-          cpus: '1.5'
+          cpus: "1.5"
           memory: 1024M
 
   worker:
@@ -72,13 +106,22 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?ADMIN_API_KEY must be set}
       ANALYST_API_KEY: ${ANALYST_API_KEY:?ANALYST_API_KEY must be set}
       VIEWER_API_KEY: ${VIEWER_API_KEY:?VIEWER_API_KEY must be set}
+      JWT_SECRET: ${JWT_SECRET:-dev-local-jwt-secret-change-in-production-32bytes}
+      CREDENTIALS_MASTER_KEY: ${CREDENTIALS_MASTER_KEY:-}
       JOB_QUEUE_MODE: redis
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MOCK_ENABLED: ${LLM_MOCK_ENABLED:-false}
       THREAT_INTEL_PROVIDER: ${THREAT_INTEL_PROVIDER:-mock}
       DEMO_MODE: ${DEMO_MODE:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_SERVICE_NAME: sentinel-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -90,7 +133,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.0'
+          cpus: "1.0"
           memory: 1024M
 
   web:
@@ -110,16 +153,22 @@ services:
       - /app/.next/cache:rw,noexec,nosuid,size=64m
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      BACKEND_INTERNAL_URL: http://api:8000
+      NEXT_PUBLIC_API_URL: ""
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     networks:
       - sentinel-net
     deploy:
       resources:
         limits:
-          cpus: '1.0'
+          cpus: "1.0"
           memory: 512M
 
   postgres:
@@ -139,13 +188,13 @@ services:
       test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
       interval: 10s
       timeout: 5s
-      retries: 3
+      retries: 5
     networks:
       - sentinel-net
     deploy:
       resources:
         limits:
-          cpus: '1.0'
+          cpus: "1.0"
           memory: 512M
 
   redis:
@@ -163,18 +212,38 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
-      retries: 3
+      retries: 5
     networks:
       - sentinel-net
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: "0.5"
           memory: 256M
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    profiles: ["monitoring"]
+    container_name: sentinel-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/prometheus-alerts.yaml:/etc/prometheus/prometheus-alerts.yaml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - sentinel-net
 
 volumes:
   postgres_data:
   upload_data:
+  prometheus_data:
 
 networks:
   sentinel-net:

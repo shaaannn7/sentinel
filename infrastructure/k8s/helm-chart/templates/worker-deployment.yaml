@@ -4,6 +4,7 @@ metadata:
   name: {{ include "sentinel.fullname" . }}-worker
   labels:
     {{- include "sentinel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
 spec:
   replicas: {{ .Values.worker.replicaCount }}
   selector:
@@ -51,6 +52,17 @@ spec:
                 secretKeyRef:
                   name: {{ include "sentinel.secretName" . }}
                   key: ADMIN_API_KEY
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: JWT_SECRET
+            - name: CREDENTIALS_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: CREDENTIALS_MASTER_KEY
+                  optional: true
             - name: JOB_QUEUE_MODE
               value: {{ .Values.worker.env.JOB_QUEUE_MODE | quote }}
             - name: LLM_PROVIDER
@@ -61,6 +73,24 @@ spec:
               value: {{ .Values.api.env.THREAT_INTEL_PROVIDER | quote }}
             - name: DEMO_MODE
               value: {{ .Values.api.env.DEMO_MODE | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.api.env.LOG_LEVEL | quote }}
+            - name: LOG_FORMAT
+              value: {{ .Values.api.env.LOG_FORMAT | quote }}
+            - name: OTEL_ENABLED
+              value: {{ .Values.api.env.OTEL_ENABLED | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.worker.env.OTEL_SERVICE_NAME | quote }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.api.env.OTEL_EXPORTER_OTLP_ENDPOINT | quote }}
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os, redis; redis.from_url(os.environ['REDIS_URL'], socket_timeout=2).ping()"
+            initialDelaySeconds: 15
+            periodSeconds: 20
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:
