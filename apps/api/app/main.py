@@ -19,14 +19,25 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.routes import audit, auth, brain, connectors, health, investigations, jobs, outbound, tenant, users
 from app.core.config import settings, validate_runtime_security
 from app.core.limiter import limiter, rate_limit_exceeded_handler
-from app.core.logging import reset_request_id, set_request_id, setup_logging
+from app.core.logging import (
+    reset_job_id,
+    reset_request_id,
+    reset_tenant_id,
+    set_job_id,
+    set_request_id,
+    set_tenant_id,
+    setup_logging,
+)
 from app.db.base import Base
 from app.db.session import engine
 from app.db.tenant import ensure_default_organization
 from app.models.api_key import ApiKeyRecord
 from app.services.artifact_storage import LocalArtifactStorage
 
-setup_logging(log_level="INFO")
+setup_logging(
+    log_level=settings.LOG_LEVEL,
+    json_format=settings.LOG_FORMAT.strip().lower() == "json",
+)
 logger = logging.getLogger("sentinel.app")
 
 _REQUEST_ID_SAFE_RE = re.compile(r"[^a-zA-Z0-9._\-]")
@@ -107,23 +118,26 @@ app.add_middleware(
 async def request_context_and_security_headers(request: Request, call_next):
     req_id = _sanitize_request_id(request.headers.get("X-Request-ID"))
     request.state.request_id = req_id
-    token = set_request_id(req_id)
+    req_token = set_request_id(req_id)
+    tenant_token = set_tenant_id(None)
+    job_token = set_job_id(None)
     started = time.perf_counter()
 
     try:
         response: Response = await call_next(request)
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        logger.info(
+            "http_request method=%s path=%s status=%d duration_ms=%d request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+            req_id,
+        )
     finally:
-        reset_request_id(token)
-
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    logger.info(
-        "http_request method=%s path=%s status=%d duration_ms=%d request_id=%s",
-        request.method,
-        request.url.path,
-        response.status_code,
-        duration_ms,
-        req_id,
-    )
+        reset_job_id(job_token)
+        reset_tenant_id(tenant_token)
+        reset_request_id(req_token)
 
     response.headers["X-Request-ID"] = req_id
     response.headers.setdefault("X-Content-Type-Options", "nosniff")

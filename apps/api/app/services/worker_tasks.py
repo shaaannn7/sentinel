@@ -15,7 +15,14 @@ from rq import get_current_job
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.core.logging import reset_request_id, set_request_id
+from app.core.logging import (
+    reset_job_id,
+    reset_request_id,
+    reset_tenant_id,
+    set_job_id,
+    set_request_id,
+    set_tenant_id,
+)
 from app.db.session import SessionLocal
 from app.models.investigation import Investigation
 from app.services.analysis.orchestrator import (
@@ -353,6 +360,8 @@ def run_investigation_job(
     """RQ worker entrypoint executing an investigation with rlimits, request_id, and fairness accounting."""
     apply_worker_resource_limits()
     token = set_request_id(request_id)
+    tenant_token = set_tenant_id(tenant_id)
+    job_token = set_job_id(job_id)
     conn = None
     active_acquired = False
     retry_exhausted = True
@@ -393,6 +402,8 @@ def run_investigation_job(
         if active_acquired and conn is not None:
             release_tenant_active_slot(tenant_id, conn)
         release_tenant_queue_slot(tenant_id, conn)
+        reset_job_id(job_token)
+        reset_tenant_id(tenant_token)
         reset_request_id(token)
 
 
@@ -410,6 +421,7 @@ def run_connector_sync_job(
     from app.services.connectors.m365_graph import sync_m365_connector
 
     token = set_request_id(request_id)
+    tenant_token = set_tenant_id(tenant_id)
     try:
         SessionFactory = _resolve_session_factory()
         with SessionFactory() as db:
@@ -457,4 +469,5 @@ def run_connector_sync_job(
                 db.commit()
                 raise
     finally:
+        reset_tenant_id(tenant_token)
         reset_request_id(token)

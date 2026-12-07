@@ -10,8 +10,10 @@ from typing import Literal, Optional
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.logging import set_tenant_id
 from app.db.session import get_db
 from app.models.tenant import DEFAULT_TENANT_ID, Membership, Organization, User
 from app.services.identity import decode_access_token
@@ -252,10 +254,13 @@ def resolve_current_user(
 
     if provided_key:
         if provided_key.count(".") == 2 and provided_key.startswith("eyJ"):
-            return _authenticate_jwt(db, provided_key)
+            principal = _authenticate_jwt(db, provided_key)
+            set_tenant_id(principal.tenant_id)
+            return principal
 
         for role, key_name, key_hash in env_entries:
             if verify_api_key(provided_key, key_hash):
+                set_tenant_id(DEFAULT_TENANT_ID)
                 return AuthUser(
                     role=role,
                     key_name=key_name,
@@ -266,6 +271,7 @@ def resolve_current_user(
 
         db_user = _authenticate_db_key(db, provided_key)
         if db_user is not None:
+            set_tenant_id(db_user.tenant_id)
             return db_user
 
         raise HTTPException(
@@ -282,28 +288,35 @@ def resolve_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return AuthUser(
+    principal = AuthUser(
         role="analyst",
         key_name="demo-unauthenticated",
         is_authenticated=False,
         tenant_id=DEFAULT_TENANT_ID,
         actor_type="system",
     )
+    set_tenant_id(principal.tenant_id)
+    return principal
 
 
-def get_current_user(
+async def get_current_user(
     request: Request,
     x_api_key: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> AuthUser:
     """FastAPI dependency returning the authenticated AuthUser principal."""
-    return resolve_current_user(
+    principal = await run_in_threadpool(
+        resolve_current_user,
         db=db,
         x_api_key=x_api_key,
         authorization=authorization,
         request=request,
     )
+    # Bind tenant_id on the event-loop ContextVar so downstream handlers and access logs inherit it.
+    set_tenant_id(principal.tenant_id)
+    request.state.tenant_id = principal.tenant_id
+    return principal
 
 
 def require_role(min_role: UserRole):

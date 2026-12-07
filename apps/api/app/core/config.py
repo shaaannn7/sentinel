@@ -128,6 +128,11 @@ class Settings(BaseSettings):
     OUTBOUND_HTTP_TIMEOUT_SECONDS: float = 10.0
     UI_BASE_URL: str = "http://localhost:3000"
     CONNECTOR_ALLOW_INSECURE_LOCAL_HTTP: bool = False
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: str = "json"
+    OTEL_ENABLED: bool = False
+    OTEL_SERVICE_NAME: str = "sentinel-api"
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

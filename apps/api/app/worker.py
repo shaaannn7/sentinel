@@ -32,7 +32,10 @@ def preload_worker_runtime(logger: logging.Logger | None = None) -> None:
 
 
 def main() -> None:
-    setup_logging(log_level="INFO")
+    setup_logging(
+        log_level=settings.LOG_LEVEL,
+        json_format=settings.LOG_FORMAT.strip().lower() == "json",
+    )
     logger = logging.getLogger("sentinel.worker")
     ensure_local_schema()
     validate_runtime_security(bind_host=settings.APP_HOST)
