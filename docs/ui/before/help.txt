@@ -1,0 +1,32 @@
+usage: cli.py [-h]
+              [--theme {cyberpunk,matrix,dracula,nord,crimson,tokyo-night,gold}]
+              [--border {rounded,double,heavy,minimal,square,ascii}]
+              [--no-banner]
+              {analyze,list,status,dashboard,view,themes,config,interactive,serve,inbox,brain,explain,watch} ...
+
+SENTINEL - Email Threat Detection, Geolocation & Forensic Intelligence Platform
+
+positional arguments:
+  {analyze,list,status,dashboard,view,themes,config,interactive,serve,inbox,brain,explain,watch}
+                        Command to run
+    analyze             Analyze an .eml email file
+    list                List stored investigations
+    status (dashboard)  Open the terminal SOC command dashboard
+    view                View full forensic details of an investigation
+    themes              Showcase all visual color themes
+    config              Manage Sentinel configuration
+    interactive         Start interactive terminal shell
+    serve               Start FastAPI backend server
+    inbox               Connect to your email inbox and analyze live emails
+    brain               AI Brain: ML status, training, threat memory, explain
+    explain             Explain WHY the brain flagged an email or
+                        investigation
+    watch               Watch a folder and auto-analyze any .eml dropped in it
+
+options:
+  -h, --help            show this help message and exit
+  --theme {cyberpunk,matrix,dracula,nord,crimson,tokyo-night,gold}
+                        Override UI theme for this run
+  --border {rounded,double,heavy,minimal,square,ascii}
+                        Override border style for this run
+  --no-banner           Suppress the startup banner
