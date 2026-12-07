@@ -55,8 +55,15 @@ nav:
       - Held-Out Benchmark & Methodology: evaluation/README.md
       - ML Validation Notes: ML_VALIDATION.md
       - ML Validation Report: ML_VALIDATION_REPORT.md
-  - Security & Governance:
+  - Security & Compliance:
+      - Security Architecture Overview: compliance/security-overview.md
       - Threat Model: security/threat-model.md
+      - Vulnerability Disclosure: security/vulnerability-disclosure.md
+      - SOC 2 Readiness Gap Analysis: compliance/soc2-readiness-gap-analysis.md
+      - Penetration Test Prep Pack: compliance/pentest-prep-pack.md
+      - DPA Template (Draft): compliance/dpa-template.md
+      - Subprocessors Template (Draft): compliance/subprocessors-template.md
+  - Governance & History:
       - Uplift Ledger: uplift/LEDGER.md
       - Uplift Baseline: uplift/BASELINE.md
       - Decision Memos:

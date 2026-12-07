@@ -30,7 +30,9 @@ or other sensitive investigation data.
 
 We will acknowledge a valid report within 7 days, triage its severity, and
 coordinate a fix and disclosure timeline with the reporter. Please allow time
-for a patch before public disclosure.
+for a patch before public disclosure. See also the full disclosure policy and
+safe-harbor terms in [docs/security/vulnerability-disclosure.md](docs/security/vulnerability-disclosure.md)
+and `/.well-known/security.txt`.
 
 ## Deployment note
 

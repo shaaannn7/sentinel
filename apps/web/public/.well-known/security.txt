@@ -1,0 +1,5 @@
+Contact: https://github.com/shaaannn7/sentinel/security/advisories/new
+Expires: 2027-12-31T23:59:59Z
+Preferred-Languages: en
+Policy: https://github.com/shaaannn7/sentinel/blob/main/SECURITY.md
+Canonical: https://github.com/shaaannn7/sentinel/blob/main/apps/web/public/.well-known/security.txt
