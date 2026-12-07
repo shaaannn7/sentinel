@@ -1584,7 +1584,9 @@ def _run_watch_command(args) -> None:
     )
 
 
-def main():
+def legacy_main(argv: Optional[List[str]] = None) -> None:
+    if argv is not None:
+        sys.argv = [sys.argv[0], *argv]
     _init_cli_db()
     # Shared theme/border args added to every subcommand that renders UI
     def _add_ui_args(p: argparse.ArgumentParser) -> None:
@@ -1737,5 +1739,10 @@ def main():
         uvicorn.run("app.main:app", host=args.host, port=args.port, reload=False)
 
 
+def main(argv: Optional[List[str]] = None) -> int:
+    from sentinel_cli.main import main as _new_main
+    return _new_main(argv)
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
