@@ -6,11 +6,13 @@ import argparse
 import difflib
 import os
 import sys
-from typing import List, Optional
+import traceback
+from typing import List, NoReturn, Optional
 
 from sentinel_cli import TAGLINE, __version__
 from sentinel_cli.config import load_config
-from sentinel_cli.ui.console import create_consoles
+from sentinel_cli.ui.console import create_consoles, terminal_session
+from sentinel_cli.ui.glyphs import get_glyphs
 from sentinel_cli.ui.theme import get_theme
 
 KNOWN_COMMANDS = (
@@ -29,19 +31,79 @@ KNOWN_COMMANDS = (
     "watch",
     "doctor",
     "completion",
+    "tui",
+)
+
+KNOWN_FLAGS = (
+    "--help",
+    "--version",
+    "--theme",
+    "--border",
+    "--no-banner",
+    "--color",
+    "--no-animation",
+    "--reduced-motion",
+    "--no-pager",
+    "--raw",
+    "--no-defang",
+    "--defang",
+    "--quiet",
+    "--verbose",
+    "--debug",
+    "--json",
+    "--output",
+    "--full",
+    "--export",
+    "--exit-code",
+    "--ai",
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class SentinelArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser emitting structured stderr errors with 'did you mean' suggestions."""
+
+    def error(self, message: str) -> NoReturn:
+        suggestion = ""
+        if "unrecognized arguments:" in message:
+            bad = message.split("unrecognized arguments:", 1)[1].strip().split()[0]
+            close = difflib.get_close_matches(bad, KNOWN_FLAGS, n=1, cutoff=0.5)
+            if close:
+                suggestion = f" Did you mean '{close[0]}'?"
+        print(
+            f"x Error: {message}{suggestion}\n"
+            "  Why: One or more arguments were invalid or missing.\n"
+            "  Next: Run 'sentinel --help' to inspect valid commands and flags.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
+def _select_help_formatter():
+    from sentinel_cli.ui.console import detect_color_system
+
+    if detect_color_system("auto") is not None:
+        try:
+            from rich_argparse import RichHelpFormatter
+
+            RichHelpFormatter.styles["argparse.groups"] = "bold cyan"
+            RichHelpFormatter.styles["argparse.args"] = "bold"
+            return RichHelpFormatter
+        except Exception:
+            pass
+    return argparse.RawDescriptionHelpFormatter
+
+
+def build_parser() -> SentinelArgumentParser:
+    fmt = _select_help_formatter()
+    parser = SentinelArgumentParser(
         prog="sentinel",
         description=f"SENTINEL v{__version__} - {TAGLINE}",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=fmt,
         epilog=(
             "Examples:\n"
             "  sentinel analyze email.eml\n"
             "  sentinel analyze email.eml --full --exit-code\n"
-            "  sentinel list --limit 10\n"
+            "  sentinel list -n 10 --output plain\n"
             "  sentinel doctor\n\n"
             "Exit codes (with --exit-code on analyze):\n"
             "  0  completed, benign\n"
@@ -60,13 +122,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--raw", "--no-defang", dest="no_defang", action="store_true", help="Show raw URLs/IPs without defanging")
     parser.add_argument("--defang", dest="no_defang", action="store_false", help="Defang URLs and IPs (default)")
     parser.add_argument("-q", "--quiet", action="store_true", help="Minimal output")
-    parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
+    parser.add_argument("--verbose", action="store_true", help="Verbose output")
     parser.add_argument("--debug", action="store_true", help="Show tracebacks on error")
 
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     p_analyze = sub.add_parser("analyze", help="Analyze an .eml file")
     p_analyze.add_argument("file", help="Path to .eml file")
+    p_analyze.add_argument("--ai", action="store_true", help="Run AI multi-agent enrichment")
     p_analyze.add_argument("--json", action="store_true", help="Output JSON")
     p_analyze.add_argument("--output", choices=("table", "json", "plain"), default="table")
     p_analyze.add_argument("--full", action="store_true", help="Show full forensic detail")
@@ -74,21 +137,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze.add_argument("--exit-code", action="store_true", help="Return verdict-based exit code (0/2/3)")
 
     p_list = sub.add_parser("list", help="List recent investigations")
-    p_list.add_argument("--limit", type=int, default=20)
+    p_list.add_argument("-n", "--limit", type=int, default=20, help="Number of records")
+    p_list.add_argument("-v", "--verdict", help="Filter by verdict")
+    p_list.add_argument("-s", "--status", help="Filter by status")
     p_list.add_argument("--json", action="store_true")
     p_list.add_argument("--output", choices=("table", "json", "plain"), default="table")
 
     p_view = sub.add_parser("view", help="View a stored investigation")
-    p_view.add_argument("id", help="Investigation ID")
+    p_view.add_argument("id", help="Investigation ID or external ID")
     p_view.add_argument("--json", action="store_true")
+    p_view.add_argument("--output", choices=("table", "json", "plain"), default="table")
     p_view.add_argument("--full", action="store_true", default=True)
     p_view.add_argument("--export", help="Export safe HTML report")
 
-    sub.add_parser("status", help="Show system status and posture")
-    sub.add_parser("dashboard", help="Alias for status")
-    sub.add_parser("themes", help="List available themes")
+    for st_cmd in ("status", "dashboard"):
+        p_st = sub.add_parser(st_cmd, help="Show system status and posture")
+        p_st.add_argument("--animate", action="store_true", help="Accepted for backward compatibility")
+        p_st.add_argument("--json", action="store_true")
+        p_st.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
+    p_th = sub.add_parser("themes", help="List available themes")
+    p_th.add_argument("--json", action="store_true")
+    p_th.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
     sub.add_parser("interactive", help="Launch interactive shell")
     sub.add_parser("doctor", help="Check environment, DB, providers, and terminal")
+    sub.add_parser("tui", help="Launch full-screen Textual TUI (optional extra)")
 
     p_comp = sub.add_parser("completion", help="Print shell completion script")
     p_comp.add_argument("shell", choices=("bash", "zsh", "fish"))
@@ -97,25 +171,40 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("action", nargs="?", default="list", choices=("list", "show", "set", "reset"))
     p_cfg.add_argument("key", nargs="?")
     p_cfg.add_argument("value", nargs="?")
+    p_cfg.add_argument("--json", action="store_true")
+    p_cfg.add_argument("--output", choices=("table", "json", "plain"), default="table")
 
     p_serve = sub.add_parser("serve", help="Start FastAPI server")
-    p_serve.add_argument("--host", default="0.0.0.0")
+    p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.add_argument("--reload", action="store_true")
 
     p_watch = sub.add_parser("watch", help="Watch a directory for .eml files")
-    p_watch.add_argument("directory")
-    p_watch.add_argument("--interval", type=float, default=2.0)
+    p_watch.add_argument("folder", help="Directory path to watch")
+    p_watch.add_argument("--alert-only", dest="alert_only", default=None)
+    p_watch.add_argument("--recursive", "-r", action="store_true")
+    p_watch.add_argument("--sound", "-s", action="store_true")
 
     p_brain = sub.add_parser("brain", help="Manage ML brain")
-    p_brain.add_argument("action", nargs="?", default="status")
+    p_brain.add_argument("action", nargs="?", default="status", choices=("status", "train", "retrain", "download"))
+    p_brain.add_argument("--json", action="store_true")
+    p_brain.add_argument("--output", choices=("table", "json", "plain"), default="table")
     p_brain.add_argument("extra", nargs="*")
 
-    p_explain = sub.add_parser("explain", help="Explain an investigation")
-    p_explain.add_argument("target", nargs="?")
-    p_explain.add_argument("--inv", dest="inv_id")
+    p_explain = sub.add_parser("explain", help="Explain an investigation or .eml file")
+    p_explain.add_argument("--file", "-f", help="Path to .eml file")
+    p_explain.add_argument("--inv", "-i", dest="inv_id", help="Investigation ID")
+    p_explain.add_argument("--top", type=int, default=10)
+    p_explain.add_argument("--json", action="store_true")
+    p_explain.add_argument("--output", choices=("table", "json", "plain"), default="table")
 
     p_inbox = sub.add_parser("inbox", help="Fetch and analyze IMAP inbox")
+    p_inbox.add_argument("--provider", default=None)
+    p_inbox.add_argument("--host", default=None)
+    p_inbox.add_argument("--port", type=int, default=993)
+    p_inbox.add_argument("--user", default=None)
+    p_inbox.add_argument("--folder", default="INBOX")
+    p_inbox.add_argument("-n", "--limit", type=int, default=20)
     p_inbox.add_argument("extra", nargs="*")
 
     return parser
@@ -124,11 +213,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
 
-    # Suggest similar command on unknown subcommand before argparse exits
     if raw_args and not raw_args[0].startswith("-") and raw_args[0] not in KNOWN_COMMANDS:
         close = difflib.get_close_matches(raw_args[0], KNOWN_COMMANDS, n=1, cutoff=0.5)
         hint = f" Did you mean '{close[0]}'?" if close else ""
-        print(f"! Unknown command '{raw_args[0]}'.{hint} Run 'sentinel --help' for usage.", file=sys.stderr)
+        print(
+            f"x Error: Unknown command '{raw_args[0]}'.{hint}\n"
+            "  Why: Command not recognized by SENTINEL.\n"
+            "  Next: Run 'sentinel --help' to see available commands.",
+            file=sys.stderr,
+        )
         return 2
 
     parser = build_parser()
@@ -138,103 +231,160 @@ def main(argv: Optional[List[str]] = None) -> int:
     theme = get_theme(args.theme or cfg["theme"])
     record = bool(getattr(args, "export", None)) or os.environ.get("SENTINEL_RECORD") == "1"
     console, err_console = create_consoles(color_mode=args.color, record=record)
+    g = get_glyphs()
 
     cmd = args.command or "interactive"
+    defang = not args.no_defang
+    mode = "json" if getattr(args, "json", False) else getattr(args, "output", "table")
 
-    if cmd == "completion":
-        from sentinel_cli.commands.completion import run_completion
-        return run_completion(args.shell)
+    try:
+        with terminal_session(title=f"SENTINEL - {cmd}"):
+            if cmd == "completion":
+                from sentinel_cli.commands.completion import run_completion
+                return run_completion(args.shell)
 
-    if cmd == "doctor":
-        from sentinel_cli.commands.doctor import run_doctor
-        return run_doctor(console, err_console, theme)
+            if cmd == "doctor":
+                from sentinel_cli.commands.doctor import run_doctor
+                return run_doctor(console, err_console, theme)
 
-    if cmd in ("status", "dashboard"):
-        from sentinel_cli.ui.components.banner import compute_status_summary, render_banner
-        st = compute_status_summary()
-        if not args.no_banner and sys.stdout.isatty():
-            render_banner(console, theme=theme, status=st, show_hints=True)
-        else:
-            from sentinel_cli.ui.components.banner import render_status_line
-            console.print(render_status_line(st, theme=theme))
+            if cmd == "tui":
+                from sentinel_cli.commands.tui_cmd import run_tui
+                return run_tui(console, err_console, theme=theme)
+
+            if cmd in ("status", "dashboard"):
+                from sentinel_cli.commands.status_cmd import run_status
+                return run_status(
+                    console,
+                    theme=theme,
+                    no_banner=args.no_banner,
+                    output_mode=mode,
+                )
+
+            if cmd == "themes":
+                from sentinel_cli.commands.themes_cmd import run_themes
+                return run_themes(console, theme=theme, output_mode=mode)
+
+            if cmd == "config":
+                from sentinel_cli.commands.config_cmd import run_config
+                return run_config(
+                    console,
+                    err_console,
+                    theme=theme,
+                    action=args.action,
+                    key=args.key,
+                    value=args.value,
+                    output_mode=mode,
+                )
+
+            if cmd == "brain":
+                from sentinel_cli.commands.brain_cmd import run_brain
+                return run_brain(
+                    console,
+                    err_console,
+                    theme=theme,
+                    action=args.action,
+                    output_mode=mode,
+                )
+
+            if cmd == "explain":
+                from sentinel_cli.commands.explain_cmd import run_explain
+                return run_explain(
+                    console,
+                    err_console,
+                    theme=theme,
+                    file_path=args.file,
+                    inv_id=args.inv_id,
+                    top=args.top,
+                    output_mode=mode,
+                    defang=defang,
+                )
+
+            if cmd == "analyze":
+                from sentinel_cli.commands.analyze_cmd import run_analyze
+                return run_analyze(
+                    args.file,
+                    console,
+                    err_console,
+                    theme=theme,
+                    full=args.full,
+                    defang=defang,
+                    output_mode=mode,
+                    export_path=args.export,
+                    exit_code_mode=args.exit_code,
+                    no_animation=args.no_animation or not cfg.get("show_animations", True),
+                    no_pager=args.no_pager,
+                    quiet=args.quiet,
+                    run_ai=args.ai,
+                    verbose=args.verbose,
+                )
+
+            if cmd == "view":
+                from sentinel_cli.commands.analyze_cmd import run_view
+                return run_view(
+                    args.id,
+                    console,
+                    err_console,
+                    theme=theme,
+                    full=args.full,
+                    defang=defang,
+                    output_mode=mode,
+                    export_path=args.export,
+                    no_pager=args.no_pager,
+                )
+
+            if cmd == "list":
+                from sentinel_cli.commands.list_cmd import run_list
+                return run_list(
+                    console,
+                    theme=theme,
+                    limit=args.limit,
+                    verdict=args.verdict,
+                    status=args.status,
+                    output_mode=mode,
+                    defang=defang,
+                )
+
+            if cmd == "watch":
+                from app.watch import run_watch
+                alert_only = (
+                    {v.strip().upper() for v in args.alert_only.split(",")}
+                    if args.alert_only
+                    else None
+                )
+                run_watch(
+                    folder=args.folder,
+                    alert_only=alert_only,
+                    theme=theme,
+                    sound=args.sound,
+                    recursive=args.recursive,
+                )
+                return 0
+
+            if cmd == "interactive":
+                from sentinel_cli.commands.interactive import run_interactive
+                return run_interactive(
+                    console,
+                    err_console,
+                    theme=theme,
+                    dispatch=main,
+                    no_banner=args.no_banner,
+                    no_animation=args.no_animation or not cfg.get("show_animations", True),
+                )
+
+            # Delegate serve / inbox to legacy CLI lazily
+            import cli as legacy_cli
+            return int(legacy_cli.legacy_main(raw_args) or 0)
+    except KeyboardInterrupt:
+        err_console.print()
         return 0
-
-    if cmd == "themes":
-        from sentinel_cli.ui.theme import THEMES
-        for key, pal in THEMES.items():
-            console.print(f" [{pal.get('accent')}]{key:<14}[/] [{pal.get('text.secondary')}]{pal.description}[/]")
-        return 0
-
-    if cmd == "config":
-        from sentinel_cli.config import CONFIG_PATH, reset_config, save_config
-        if args.action == "reset":
-            new_cfg = reset_config()
-            console.print(f"Config reset at {CONFIG_PATH}: {new_cfg}")
-            return 0
-        if args.action == "set" and args.key and args.value is not None:
-            cfg[args.key] = args.value
-            save_config(cfg)
-            console.print(f"Updated {args.key} in {CONFIG_PATH}")
-            return 0
-        console.print(f"Config path: {CONFIG_PATH}")
-        for k, v in cfg.items():
-            console.print(f"  {k}: {v}")
-        return 0
-
-    if cmd == "analyze":
-        from sentinel_cli.commands.analyze_cmd import run_analyze
-        mode = "json" if args.json else args.output
-        return run_analyze(
-            args.file,
-            console,
-            err_console,
-            theme=theme,
-            full=args.full,
-            defang=not args.no_defang,
-            output_mode=mode,
-            export_path=args.export,
-            exit_code_mode=args.exit_code,
-            no_animation=args.no_animation,
-            no_pager=args.no_pager,
-            quiet=args.quiet,
+    except SystemExit:
+        raise
+    except Exception as exc:
+        err_console.print(
+            f"[{theme.get('error')}]{g.cross} Command '{cmd}' failed: {exc}[/]\n"
+            f"[{theme.get('text.secondary')}]Why: An unexpected runtime error occurred.[/]\n"
+            f"[{theme.get('text.muted')}]Next: Re-run with --debug for a full traceback or run 'sentinel doctor'.[/]"
         )
-
-    if cmd == "view":
-        from sentinel_cli.commands.analyze_cmd import run_view
-        mode = "json" if args.json else "table"
-        return run_view(
-            args.id,
-            console,
-            err_console,
-            theme=theme,
-            full=args.full,
-            defang=not args.no_defang,
-            output_mode=mode,
-            export_path=args.export,
-            no_pager=args.no_pager,
-        )
-
-    if cmd == "list":
-        from sentinel_cli.commands.list_cmd import run_list
-        mode = "json" if args.json else args.output
-        return run_list(
-            console,
-            theme=theme,
-            limit=args.limit,
-            output_mode=mode,
-            defang=not args.no_defang,
-        )
-
-    if cmd == "interactive":
-        from sentinel_cli.commands.interactive import run_interactive
-        return run_interactive(
-            console,
-            err_console,
-            theme=theme,
-            dispatch=main,
-            no_banner=args.no_banner,
-        )
-
-    # Delegate remaining commands to legacy_cli lazily
-    import cli as legacy_cli
-    return int(legacy_cli.legacy_main(raw_args) or 0)
+        if args.debug:
+            err_console.print(traceback.format_exc(), style=theme.get("text.muted"))
+        return 1

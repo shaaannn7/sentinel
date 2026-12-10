@@ -24,34 +24,43 @@ SENTINEL keeps **deterministic evidence and rule scoring as the authoritative ve
 Run directly against the included phishing fixture using local SQLite storage:
 
 ```bash
-./sentinel --no-banner analyze apps/api/app/tests/fixtures/phishing-like.eml
+./sentinel analyze apps/api/app/tests/fixtures/phishing-like.eml
 ```
 
 ```text
-+----------------------- 🛡️  INVESTIGATION INV-6948788E -----------------------+
-|                                                                              |
-|        Subject:  Urgent verification                                         |
-|         Sender:  notice@paypa1-example.test                                  |
-|        Verdict:   🚨 MALICIOUS                                               |
-|     Risk Score:  [HIGH RISK] █████████████░░░░░░░░░░░ 56/100                 |
-|     Confidence:  66.7% (MEDIUM)                                              |
-|         Status:  COMPLETED                                                   |
-|        Summary:  Malicious assessment (56/100, medium confidence). 6         |
-|                  evidence-backed finding(s); evidence completeness 67%.      |
-|                  Advisory Brain v2: malicious (70/100, high confidence).     |
-+------------------------------------------------------------------------------+
-+------------------- 📊 Score Breakdown --------------------+
-| Category       |   Points | Weight                    |
-| AUTHENTICATION |   25 pts | ■■■■■■■■■■■■■■■■■■■■■■■■■ |
-| DOMAIN         | 16.0 pts | ■■■■■■■■■■■■■■■■           |
-| CONTENT        | 15.0 pts | ■■■■■■■■■■■■■■■           |
-+-----------------------------------------------------------+
+ INV-778F4E1D ● phishing-like.eml ● 361 B   analyzed in 0.03 s
+ notice@paypa1-example.test › Urgent verification
+
+ ▲ MALICIOUS   56/100  ███████▉░░░░░░   confidence: medium (67%)
+
+ Why
+   ! Potential lookalike domain                             +16
+   ✗ DMARC authentication failed                            +15
+   ! SPF authentication failed                              +10
+   +3 more, see --full
+────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         none
+ Indicators (4)   hxxps://paypa1-example[.]test/login  ●  +3 more
+
+ ▸ sentinel view INV-778F4E1D --full    ▸ sentinel explain --inv INV-778F4E1D
 ```
 
-Drill into the advisory Brain ML features and rule signals on the persisted investigation:
+Check real database posture, provider state, and system diagnostics (`status` / `doctor`):
 
 ```bash
-./sentinel --no-banner explain --inv INV-6948788E --top 5
+./sentinel status
+./sentinel doctor
+```
+
+SVG captures and design system specs live in [docs/ui/after/](docs/ui/after) ([status.svg](docs/ui/after/status.svg), [analyze_phishing-like.svg](docs/ui/after/analyze_phishing-like.svg)) and [docs/ui/DESIGN.md](docs/ui/DESIGN.md). Demo recording commands: [docs/ui/demo.sh](docs/ui/demo.sh).
+
+CLI environment & display flags: `NO_COLOR`, `FORCE_COLOR`, `--color auto|always|never`, `--no-banner`, `--no-animation` / `--reduced-motion`, `--no-pager`, `--raw` / `--no-defang`, `--full`, `--output table|json|plain`, `--exit-code`.
+
+Drill into the advisory Brain ML features and rule signals (requires optional ML packages from `apps/api/requirements.lock`):
+
+```bash
+./sentinel explain --inv INV-778F4E1D --top 5
 ```
 
 ---
@@ -62,14 +71,14 @@ Drill into the advisory Brain ML features and rule signals on the persisted inve
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate && pip install --no-deps --require-hashes -r apps/api/requirements.lock
-./sentinel --no-banner analyze apps/api/app/tests/fixtures/phishing-like.eml
+./sentinel analyze apps/api/app/tests/fixtures/phishing-like.eml --full
 ./sentinel list -n 10
 ```
 
-Launch the interactive TUI or watch a dropbox directory for `.eml` files:
+Launch the interactive shell or watch a dropbox directory for `.eml` files:
 
 ```bash
-./sentinel interactive
+./sentinel
 ./sentinel watch ./inbox-drop
 ```
 

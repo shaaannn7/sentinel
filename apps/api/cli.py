@@ -27,32 +27,59 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeElapsedColumn
 from rich.tree import Tree
-from rich.syntax import Syntax
 from rich.columns import Columns
 from rich.align import Align
 from rich import box
 from rich.style import Style
 
-# Backend imports
-from app.db.base import Base
-import app.db.base  # noqa: F401
-from app.db.session import SessionLocal, engine, ensure_local_schema
-from app.db.tenant import ensure_default_organization
-from app.core.config import settings
-from app.models.investigation import Investigation
-from app.models.tenant import DEFAULT_TENANT_ID
-from app.models.ai_audit import AIAudit
-from app.services.email_parser import parse_email
-from app.services.analysis.orchestrator import create_investigation_records
-from app.services.artifact_storage import LocalArtifactStorage
-from app.services.threat_intel import ThreatIntelProvider
-from app.services.ai_investigation import run_investigation_ai
+storage: Any = None
+_BACKEND_LOADED = False
 
-storage = LocalArtifactStorage()
+
+def _load_backend() -> None:
+    """Lazily load backend modules so CLI startup stays fast."""
+    global _BACKEND_LOADED, Base, SessionLocal, engine, ensure_local_schema
+    global ensure_default_organization, settings, Investigation, DEFAULT_TENANT_ID
+    global AIAudit, parse_email, create_investigation_records, LocalArtifactStorage
+    global ThreatIntelProvider, run_investigation_ai, storage
+    if _BACKEND_LOADED:
+        return
+    from app.db.base import Base as _Base
+    import app.db.base  # noqa: F401
+    from app.db.session import SessionLocal as _SL, engine as _eng, ensure_local_schema as _els
+    from app.db.tenant import ensure_default_organization as _edo
+    from app.core.config import settings as _settings
+    from app.models.investigation import Investigation as _Inv
+    from app.models.tenant import DEFAULT_TENANT_ID as _DTI
+    from app.models.ai_audit import AIAudit as _AIA
+    from app.services.email_parser import parse_email as _pe
+    from app.services.analysis.orchestrator import create_investigation_records as _cir
+    from app.services.artifact_storage import LocalArtifactStorage as _LAS
+    from app.services.threat_intel import ThreatIntelProvider as _TIP
+    from app.services.ai_investigation import run_investigation_ai as _ria
+
+    Base = _Base
+    SessionLocal = _SL
+    engine = _eng
+    ensure_local_schema = _els
+    ensure_default_organization = _edo
+    settings = _settings
+    Investigation = _Inv
+    DEFAULT_TENANT_ID = _DTI
+    AIAudit = _AIA
+    parse_email = _pe
+    create_investigation_records = _cir
+    LocalArtifactStorage = _LAS
+    ThreatIntelProvider = _TIP
+    run_investigation_ai = _ria
+    if storage is None:
+        storage = LocalArtifactStorage()
+    _BACKEND_LOADED = True
 
 
 def _init_cli_db() -> None:
     """Initialize local database schema when CLI commands run."""
+    _load_backend()
     Base.metadata.create_all(bind=engine)
     ensure_local_schema()
 
@@ -447,8 +474,9 @@ def _persist_cli_investigation(
         db.close()
 
 
-def analyze_file(file_path: str, run_ai: bool = False, verbose: bool = False) -> Investigation:
+def analyze_file(file_path: str, run_ai: bool = False, verbose: bool = False) -> "Investigation":
     """Analyze a single .eml file and store the investigation in the database."""
+    _load_backend()
     t = get_theme()
     path = Path(file_path).resolve()
     if not path.is_file():
@@ -694,6 +722,7 @@ def print_investigation_report(inv_id_or_ext: str, json_output: bool = False, ex
                     f"[{t['primary']} bold]Agent: {audit.agent.upper()}[/] | Model: [{t['muted']}]{audit.model}[/] | Status: [{status_color} bold]{audit.validation_status}[/]"
                 )
                 if audit.output:
+                    from rich.syntax import Syntax
                     out_text = json.dumps(audit.output, indent=2)
                     agent_node.add(Syntax(out_text, "json", theme="monokai", word_wrap=True))
 

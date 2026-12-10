@@ -1,0 +1,14 @@
+ INV-5402D609 ● suspicious-sender.eml ● 202 B   analyzed in 0.02 s
+ billing@example.com › Invoice
+
+ ✓ BENIGN      17/100  ███▊░░░░░░░░░░░░░░░░░░   confidence: medium (50%)
+
+ Why
+   ! Reply-To domain mismatch                               +12
+   ● Payment-related request language observed.             +5
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ○ unknown   DKIM ○ unknown   DMARC ○ unknown
+ Delivery         none
+ Indicators (3)   example.com  ●  +2 more
+
+ ▸ sentinel view INV-5402D609 --full    ▸ sentinel explain --inv INV-5402D609

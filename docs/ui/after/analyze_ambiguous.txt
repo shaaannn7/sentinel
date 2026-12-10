@@ -1,0 +1,13 @@
+ INV-8F19A666 ● ambiguous.eml ● 98 B   analyzed in 1.29 s
+ unknown › Hello
+
+ ✓ BENIGN       0/100  ░░░░░░░░░░░░░░░░░░░░░░   confidence: medium (50%)
+
+ Why
+   ✓ No threat indicators triggered
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ○ unknown   DKIM ○ unknown   DMARC ○ unknown
+ Delivery         none
+ Indicators (1)   example.net
+
+ ▸ sentinel view INV-8F19A666 --full    ▸ sentinel explain --inv INV-8F19A666

@@ -1,0 +1,13 @@
+ INV-0A8206CE ● benign.eml ● 257 B   analyzed in 0.02 s
+ notices@example.com › Team update
+
+ ✓ BENIGN       0/100  ░░░░░░░░░░░░░░░░░░░░░░   confidence: medium (67%)
+
+ Why
+   ✓ No threat indicators triggered
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✓ pass   DKIM ✓ pass   DMARC ✓ pass
+ Delivery         none
+ Indicators (3)   example.com  ●  +2 more
+
+ ▸ sentinel view INV-0A8206CE --full    ▸ sentinel explain --inv INV-0A8206CE

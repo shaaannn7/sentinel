@@ -26,6 +26,8 @@ def verdict_symbol_and_style(
         return g.bullet, "SUSPICIOUS", f"bold {theme.get('verdict.suspicious')}"
     if v == "BENIGN":
         return g.check, "BENIGN", f"bold {theme.get('verdict.benign')}"
+    if v in ("SCORING", "SCANNING"):
+        return g.bullet, v, theme.get("accent")
     return g.unknown, v or "UNKNOWN", f"bold {theme.get('verdict.unknown')}"
 
 

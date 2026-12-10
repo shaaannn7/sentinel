@@ -1,9 +1,11 @@
-"""list command handler with borderless responsive table."""
+"""list command handler with borderless responsive table and filter flags."""
 
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timezone
+from typing import Optional
 
 from rich.console import Console
 from rich.table import Table
@@ -36,21 +38,24 @@ def run_list(
     *,
     theme: ThemePalette,
     limit: int = 20,
+    verdict: Optional[str] = None,
+    status: Optional[str] = None,
     output_mode: str = "table",
     defang: bool = True,
 ) -> int:
-    from app.db.session import SessionLocal, ensure_local_schema
+    from app.db.session import SessionLocal
     from app.models.investigation import Investigation
+    from sentinel_cli.db import ensure_cli_db
 
-    ensure_local_schema()
+    ensure_cli_db()
     db = SessionLocal()
     try:
-        rows = (
-            db.query(Investigation)
-            .order_by(Investigation.created_at.desc())
-            .limit(limit)
-            .all()
-        )
+        query = db.query(Investigation)
+        if verdict:
+            query = query.filter(Investigation.verdict == verdict.lower())
+        if status:
+            query = query.filter(Investigation.status == status.lower())
+        rows = query.order_by(Investigation.created_at.desc()).limit(limit).all()
     finally:
         db.close()
 
@@ -58,20 +63,26 @@ def run_list(
         payload = [
             {
                 "id": r.id,
+                "external_id": r.external_id,
                 "verdict": r.verdict,
-                "score": r.score,
+                "score": int(round(float(r.risk_score or 0))),
                 "sender": r.sender,
                 "subject": r.subject,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
             }
             for r in rows
         ]
-        print(json.dumps(payload, indent=2))
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
         return 0
 
     if output_mode == "plain":
         for r in rows:
-            print(f"{r.id}\t{r.verdict}\t{r.score}\t{safe_str(r.sender, defang=defang)}\t{safe_str(r.subject, defang=defang)}")
+            disp_id = safe_str(r.external_id or r.id, defang=False)
+            ver = safe_str((r.verdict or "unknown").upper(), defang=False)
+            sc = int(round(float(r.risk_score or 0)))
+            snd = safe_str(r.sender or "-", defang=defang)
+            sub = safe_str(r.subject or "(no subject)", defang=defang)
+            sys.stdout.write(f"{disp_id}\t{ver}\t{sc}\t{snd}\t{sub}\n")
         return 0
 
     if not rows:
@@ -79,24 +90,33 @@ def run_list(
         return 0
 
     g = get_glyphs()
+    ell = "\u2026" if g.unicode_mode else "..."
     w = effective_width(console, min_width=60, max_width=100)
-    subj_w = max(16, w - 48)
+    show_sender = w >= 78
+    sender_w = 20 if w >= 100 else 16
+    fixed_w = 12 + 5 + 12 + 8 + (sender_w if show_sender else 0) + 10
+    subj_w = max(14, w - fixed_w)
 
     table = Table(box=None, show_header=True, header_style=f"bold {theme.get('text.muted')}", padding=(0, 1))
     table.add_column("Verdict", width=12, no_wrap=True)
     table.add_column("Score", width=5, justify="right", no_wrap=True)
     table.add_column("ID", width=12, no_wrap=True)
-    table.add_column("When", width=7, no_wrap=True)
-    table.add_column("Subject", max_width=subj_w, no_wrap=True)
+    table.add_column("When", width=8, no_wrap=True)
+    if show_sender:
+        table.add_column("Sender", width=sender_w, no_wrap=True, style=theme.get("text.secondary"))
+    table.add_column("Subject", width=subj_w, no_wrap=True)
 
     for r in rows:
         sym, label, style = verdict_symbol_and_style(r.verdict or "UNKNOWN", theme=theme, glyphs=g)
-        table.add_row(
-            f"[{style}]{sym} {label}[/]",
-            str(int(round(float(r.score or 0)))),
-            safe_str(r.id, defang=False)[:12],
-            _relative_time(r.created_at),
-            truncate_text(safe_str(r.subject, defang=defang), subj_w),
-        )
+        disp_id = safe_str(r.external_id or r.id, defang=False)[:12]
+        sc = str(int(round(float(r.risk_score or 0))))
+        when = _relative_time(r.created_at)
+        subj = truncate_text(safe_str(r.subject or "(no subject)", defang=defang), subj_w, ellipsis=ell)
+        if show_sender:
+            snd = truncate_text(safe_str(r.sender or "-", defang=defang), sender_w, ellipsis=ell)
+            table.add_row(f"[{style}]{sym} {label}[/]", sc, disp_id, when, snd, subj)
+        else:
+            table.add_row(f"[{style}]{sym} {label}[/]", sc, disp_id, when, subj)
+
     console.print(table)
     return 0
