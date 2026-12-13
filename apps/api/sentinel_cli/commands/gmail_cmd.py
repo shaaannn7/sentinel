@@ -1,16 +1,20 @@
-"""CLI command handlers for `sentinel gmail connect | status | disconnect`."""
+"""CLI command handlers for `sentinel gmail connect | status | scan | disconnect`."""
 
 from __future__ import annotations
 
 import json
 import sys
-from typing import Optional
+from typing import Iterable, Optional
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from app.integrations.gmail.client import (
+    GmailClientError,
+    GmailRateLimitError,
+)
 from app.integrations.gmail.config import (
     GMAIL_READONLY_SCOPE,
     GmailConfigError,
@@ -18,15 +22,29 @@ from app.integrations.gmail.config import (
 )
 from app.integrations.gmail.oauth import (
     GmailOAuthError,
+    GmailTokenRevokedError,
     fetch_gmail_profile,
     get_valid_access_token,
     resolve_gmail_endpoints,
     revoke_token,
     run_oauth_connect,
 )
+from app.integrations.gmail.scan import (
+    GmailScanConfigError,
+    GmailScanError,
+    GmailScanOptions,
+    GmailScanReport,
+    cleanup_gmail_account_db,
+    get_gmail_account_stats,
+    run_gmail_scan as execute_gmail_scan,
+    upsert_gmail_account,
+)
 from app.integrations.gmail.token_store import GmailTokenStore, GmailTokenStoreError
+from sentinel_cli.commands.report import verdict_exit_code
+from sentinel_cli.ui.components.verdict_card import verdict_symbol_and_style
 from sentinel_cli.ui.glyphs import get_glyphs
-from sentinel_cli.ui.safe import safe_str
+from sentinel_cli.ui.layout import truncate_text
+from sentinel_cli.ui.safe import safe_markup, safe_str
 from sentinel_cli.ui.theme import ThemePalette
 
 
@@ -48,6 +66,21 @@ def _print_consent_notice(err_console: Console, *, theme: ThemePalette) -> None:
     )
     body.append("  - Revoke anytime with: sentinel gmail disconnect", style=theme.get("text.muted"))
     err_console.print(Panel(body, border_style=theme.get("border.subtle"), title="Gmail OAuth Consent"))
+
+
+def _sync_account_on_connect(email: str, granted_scope: str) -> None:
+    from app.db.session import SessionLocal
+    from app.db.tenant import ensure_default_organization
+    from sentinel_cli.db import ensure_cli_db
+
+    ensure_cli_db()
+    db = SessionLocal()
+    try:
+        ensure_default_organization(db)
+        upsert_gmail_account(db, email=email, granted_scope=granted_scope)
+        db.commit()
+    finally:
+        db.close()
 
 
 def run_gmail_connect(
@@ -79,7 +112,9 @@ def run_gmail_connect(
         if output_mode == "json":
             sys.stderr.write(f"Open authorization URL: {auth_url}\n")
         else:
-            err_console.print(f" [{theme.get('warn')}]{g.bang} Could not open browser automatically. Open this URL:[/]")
+            err_console.print(
+                f" [{theme.get('warn')}]{g.bang} Could not open browser automatically. Open this URL:[/]"
+            )
             sys.stderr.write(f"{auth_url}\n\n")
         sys.stderr.flush()
 
@@ -92,6 +127,7 @@ def run_gmail_connect(
             on_authorize_url=_show_url,
             on_browser_failed=_browser_fallback,
         )
+        _sync_account_on_connect(creds.email, creds.granted_scope)
     except GmailConfigError as exc:
         err_console.print(f"[{theme.get('error')}]{g.cross} {safe_str(exc, defang=False)}[/]")
         err_console.print(
@@ -125,7 +161,7 @@ def run_gmail_connect(
 
     console.print(
         f" [{theme.get('ok')}]{g.check}[/] Connected Gmail account "
-        f"[bold {theme.get('text.primary')}]{safe_str(creds.email, defang=False)}[/] "
+        f"[bold {theme.get('text.primary')}]{safe_markup(creds.email, defang=False)}[/] "
         f"([{theme.get('text.muted')}]store={backend_used}, token={payload['token_suffix']}[/])"
     )
     return 0
@@ -147,6 +183,16 @@ def run_gmail_status(
         err_console.print(f"[{theme.get('error')}]{g.cross} {safe_str(exc, defang=False)}[/]")
         return 1
 
+    from app.db.session import SessionLocal
+    from sentinel_cli.db import ensure_cli_db
+
+    ensure_cli_db()
+    db = SessionLocal()
+    try:
+        db_stats = get_gmail_account_stats(db, email=summary.email)
+    finally:
+        db.close()
+
     token_valid: Optional[bool] = None
     live_error: Optional[str] = None
     if summary.connected and check_live:
@@ -159,6 +205,7 @@ def run_gmail_status(
             token_valid = False
             live_error = safe_str(exc, defang=False)
 
+    last_scan_iso = db_stats.last_scan_at.isoformat() if db_stats.last_scan_at else None
     payload = {
         "connected": summary.connected,
         "email": summary.email,
@@ -167,6 +214,9 @@ def run_gmail_status(
         "token_suffix": summary.token_suffix,
         "token_expires_at": summary.token_expires_at,
         "file_mode": summary.file_mode_octal,
+        "history_id": db_stats.history_id,
+        "last_scan_at": last_scan_iso,
+        "scanned_count": db_stats.scanned_count,
         "token_valid": token_valid,
         "error": live_error,
     }
@@ -175,7 +225,10 @@ def run_gmail_status(
         return 0 if (not check_live or token_valid is not False) else 1
     if output_mode == "plain":
         state = "connected" if summary.connected else "disconnected"
-        sys.stdout.write(f"{state}\t{summary.email or '-'}\t{summary.backend}\t{summary.token_suffix}\n")
+        sys.stdout.write(
+            f"{state}\t{summary.email or '-'}\t{summary.backend}\t"
+            f"{summary.token_suffix}\tscanned={db_stats.scanned_count}\n"
+        )
         return 0 if (not check_live or token_valid is not False) else 1
 
     if not summary.connected:
@@ -187,18 +240,249 @@ def run_gmail_status(
     tbl = Table(box=None, show_header=False, padding=(0, 2))
     tbl.add_column("Field", style=theme.get("text.muted"), width=18, no_wrap=True)
     tbl.add_column("Value", style=theme.get("text.primary"))
-    tbl.add_row("Account", safe_str(summary.email, defang=False))
-    tbl.add_row("Scope", safe_str(summary.granted_scope, defang=False))
+    tbl.add_row("Account", safe_markup(summary.email, defang=False))
+    tbl.add_row("Scope", safe_markup(summary.granted_scope, defang=False))
     tbl.add_row("Store Backend", f"{summary.backend} ({summary.file_mode_octal or 'keyring'})")
     tbl.add_row("Refresh Token", summary.token_suffix)
     if summary.token_expires_at:
         tbl.add_row("Access Expires", summary.token_expires_at)
+    tbl.add_row("History Cursor", db_stats.history_id or "(none)")
+    tbl.add_row("Last Scan", last_scan_iso or "(never)")
+    tbl.add_row("Scanned Emails", str(db_stats.scanned_count))
     if token_valid is True:
         tbl.add_row("Live Validity", f"[{theme.get('ok')}]{g.check} valid[/]")
     elif token_valid is False:
-        tbl.add_row("Live Validity", f"[{theme.get('error')}]{g.cross} {live_error}[/]")
+        tbl.add_row("Live Validity", f"[{theme.get('error')}]{g.cross} {safe_markup(live_error, defang=False)}[/]")
     console.print(tbl)
     return 1 if token_valid is False else 0
+
+
+def _compute_scan_verdict_counts(report: GmailScanReport) -> dict[str, int]:
+    counts = {"malicious": 0, "suspicious": 0, "benign": 0, "unknown": 0}
+    for item in report.items:
+        if item.status not in ("analyzed", "skipped_duplicate"):
+            continue
+        v = (item.verdict or "unknown").strip().lower()
+        if v in ("malicious", "phishing"):
+            counts["malicious"] += 1
+        elif v == "suspicious":
+            counts["suspicious"] += 1
+        elif v == "benign":
+            counts["benign"] += 1
+        else:
+            counts["unknown"] += 1
+    return counts
+
+
+def _highest_scan_exit_code(report: GmailScanReport) -> int:
+    highest = 0
+    for item in report.items:
+        if item.status not in ("analyzed", "skipped_duplicate"):
+            continue
+        code = verdict_exit_code(item.verdict or "")
+        if code > highest:
+            highest = code
+    return highest
+
+
+def run_gmail_scan(
+    console: Console,
+    err_console: Console,
+    *,
+    theme: ThemePalette,
+    query: Optional[str] = None,
+    labels: Optional[Iterable[str]] = None,
+    spam: bool = False,
+    limit: int = 50,
+    since: Optional[str] = None,
+    incremental: bool = True,
+    dry_run: bool = False,
+    only_threats: bool = False,
+    force: bool = False,
+    run_ai: bool = False,
+    exit_code_mode: bool = False,
+    defang: bool = True,
+    quiet: bool = False,
+    output_mode: str = "table",
+) -> int:
+    from app.db.session import SessionLocal
+    from app.db.tenant import ensure_default_organization
+    from sentinel_cli.db import ensure_cli_db
+
+    g = get_glyphs()
+    options = GmailScanOptions(
+        query=query,
+        labels=tuple(labels or ()),
+        include_spam=spam,
+        limit=limit,
+        since=since,
+        incremental=incremental,
+        dry_run=dry_run,
+        only_threats=only_threats,
+        force=force,
+        run_ai=run_ai,
+    )
+
+    ensure_cli_db()
+    db = SessionLocal()
+    try:
+        ensure_default_organization(db)
+        last_stage: dict[str, str] = {"label": ""}
+
+        def _on_progress(stage: str, current: int, total: int) -> None:
+            if output_mode == "table" and not quiet and (current == total or current == 1 or current % 5 == 0):
+                msg = f"{stage}: {current}/{total}"
+                if msg != last_stage["label"]:
+                    last_stage["label"] = msg
+                    err_console.print(f" [{theme.get('text.muted')}]{msg}[/]")
+
+        report = execute_gmail_scan(
+            db,
+            options=options,
+            progress_cb=_on_progress,
+        )
+    except (
+        GmailScanConfigError,
+        GmailScanError,
+        GmailTokenStoreError,
+        GmailTokenRevokedError,
+        GmailRateLimitError,
+        GmailClientError,
+        GmailOAuthError,
+        GmailConfigError,
+    ) as exc:
+        err_console.print(f"[{theme.get('error')}]{g.cross} Gmail scan failed: {safe_str(exc, defang=False)}[/]")
+        return 1
+    finally:
+        db.close()
+
+    verdict_counts = _compute_scan_verdict_counts(report)
+    displayed_items = [
+        item
+        for item in report.items
+        if not only_threats or (item.verdict or "").strip().lower() in ("malicious", "phishing", "suspicious")
+    ]
+
+    if output_mode == "json":
+        payload = {
+            "account": report.account_email,
+            "query": report.query_used,
+            "labels": list(report.label_ids_used),
+            "include_spam_trash": report.include_spam_trash,
+            "dry_run": report.dry_run,
+            "elapsed_seconds": round(report.elapsed_seconds, 3),
+            "counts": {
+                "candidates": report.candidate_count,
+                "analyzed": report.analyzed_count,
+                "skipped_duplicate": report.skipped_duplicate_count,
+                "failed": report.failed_count,
+            },
+            "verdict_counts": verdict_counts,
+            "bytes_fetched": report.bytes_fetched,
+            "history_id_before": report.history_id_before,
+            "history_id_after": report.history_id_after,
+            "third_party_ai_sent": report.third_party_ai_sent,
+            "third_party_ti_provider": report.third_party_ti_provider,
+            "items": [
+                {
+                    "message_id": item.message_id,
+                    "thread_id": item.thread_id,
+                    "status": item.status,
+                    "investigation_id": item.investigation_id,
+                    "external_id": item.external_id,
+                    "subject": safe_str(item.subject, defang=defang) if item.subject else None,
+                    "sender": safe_str(item.sender, defang=defang) if item.sender else None,
+                    "verdict": item.verdict,
+                    "risk_score": item.risk_score,
+                    "confidence_level": item.confidence_level,
+                    "top_findings": [safe_str(t, defang=defang) for t in item.top_findings],
+                    "size_bytes": item.size_bytes,
+                    "label_ids": list(item.label_ids),
+                    "internal_date": item.internal_date,
+                    "snippet": safe_str(item.snippet, defang=defang) if item.snippet else "",
+                    "error": safe_str(item.error, defang=False) if item.error else None,
+                }
+                for item in displayed_items
+            ],
+        }
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        return _highest_scan_exit_code(report) if exit_code_mode else 0
+
+    if output_mode == "plain":
+        for item in displayed_items:
+            subj = safe_str(item.subject or item.snippet or "-", defang=defang)
+            sndr = safe_str(item.sender or "-", defang=defang)
+            score_txt = f"{item.risk_score:.0f}" if item.risk_score is not None else "-"
+            sys.stdout.write(
+                f"{item.external_id or item.message_id}\t{item.status}\t"
+                f"{item.verdict or '-'}\t{score_txt}\t{sndr}\t{subj}\n"
+            )
+        return _highest_scan_exit_code(report) if exit_code_mode else 0
+
+    # Rich table output
+    mode_tag = "DRY-RUN" if report.dry_run else "SCANNED"
+    console.print(
+        f"\n [bold {theme.get('text.primary')}]Gmail {mode_tag}[/] · "
+        f"[{theme.get('accent')}]{safe_markup(report.account_email, defang=False)}[/] · "
+        f"{report.candidate_count} candidate(s), {report.analyzed_count} analyzed, "
+        f"{report.skipped_duplicate_count} skipped, {report.failed_count} failed "
+        f"({report.elapsed_seconds:.2f}s)"
+    )
+
+    if report.third_party_ai_sent or report.third_party_ti_provider.lower() != "mock":
+        console.print(
+            f" [{theme.get('warn')}]{g.bang} External enrichment active "
+            f"(TI={safe_markup(report.third_party_ti_provider, defang=False)}, "
+            f"AI_sent={report.third_party_ai_sent}).[/]"
+        )
+
+    if not report.dry_run:
+        console.print(
+            f" [{theme.get('verdict.malicious')}]{g.up} MALICIOUS {verdict_counts['malicious']}[/]   "
+            f"[{theme.get('verdict.suspicious')}]{g.bullet} SUSPICIOUS {verdict_counts['suspicious']}[/]   "
+            f"[{theme.get('verdict.benign')}]{g.check} BENIGN {verdict_counts['benign']}[/]\n"
+        )
+
+    if not displayed_items:
+        console.print(f" [{theme.get('text.muted')}]No matching messages to display.[/]")
+    elif report.dry_run:
+        tbl = Table(box=None, padding=(0, 2))
+        tbl.add_column("Message ID", style=theme.get("text.muted"), no_wrap=True)
+        tbl.add_column("Plan", no_wrap=True)
+        tbl.add_column("Size", justify="right", no_wrap=True)
+        tbl.add_column("Labels", style=theme.get("text.muted"))
+        tbl.add_column("Snippet")
+        for item in displayed_items:
+            tbl.add_row(
+                safe_markup(item.message_id, defang=False),
+                item.status.replace("dry_run_", ""),
+                str(item.size_bytes or 0),
+                safe_markup(",".join(item.label_ids), defang=False),
+                safe_markup(truncate_text(item.snippet, 60), defang=defang),
+            )
+        console.print(tbl)
+    else:
+        for item in displayed_items:
+            if item.status == "failed":
+                console.print(
+                    f" [{theme.get('error')}]{g.cross} {safe_markup(item.message_id, defang=False)}[/]  "
+                    f"{safe_markup(item.error or 'Unknown error', defang=False)}"
+                )
+                continue
+            sym, label, style = verdict_symbol_and_style(item.verdict or "unknown", theme=theme, glyphs=g)
+            score_val = f"{item.risk_score or 0.0:3.0f}"
+            subj_safe = safe_markup(truncate_text(item.subject or "(no subject)", 84), defang=defang)
+            sndr_safe = safe_markup(truncate_text(item.sender or "(unknown)", 36), defang=defang)
+            dup_note = " [dim](cached)[/]" if item.status == "skipped_duplicate" else ""
+            console.print(
+                f" [{style}]{sym} {score_val} {label:<10}[/]  {subj_safe}   "
+                f"[{theme.get('text.muted')}]{sndr_safe} ({item.external_id})[/]{dup_note}"
+            )
+            if item.top_findings:
+                reasons = " · ".join(safe_markup(t, defang=defang) for t in item.top_findings[:3])
+                console.print(f"      [{theme.get('text.muted')}]{reasons}[/]")
+
+    return _highest_scan_exit_code(report) if exit_code_mode else 0
 
 
 def run_gmail_disconnect(
@@ -229,11 +513,29 @@ def run_gmail_disconnect(
             revoke_warning = safe_str(exc, defang=False)
 
     removed_email = store.delete(creds.email if creds else None)
+    purged_investigations = 0
+    if removed_email:
+        from app.db.session import SessionLocal
+        from sentinel_cli.db import ensure_cli_db
+
+        ensure_cli_db()
+        db = SessionLocal()
+        try:
+            purged_investigations = cleanup_gmail_account_db(
+                db,
+                email=removed_email,
+                purge_investigations=purge,
+            )
+            db.commit()
+        finally:
+            db.close()
+
     payload = {
         "disconnected": True,
         "email": removed_email,
         "remote_revoked": revoked_remote,
         "purge_requested": purge,
+        "purged_investigations": purged_investigations,
         "warning": revoke_warning,
     }
     if output_mode == "json":
@@ -246,9 +548,14 @@ def run_gmail_disconnect(
     if revoke_warning:
         err_console.print(f"[{theme.get('warn')}]{g.bang} Remote revocation skipped/failed: {revoke_warning}[/]")
     if removed_email:
+        kept_note = (
+            f"Purged {purged_investigations} linked investigation(s)."
+            if purge
+            else "Existing local investigations were kept."
+        )
         console.print(
-            f" [{theme.get('ok')}]{g.check}[/] Disconnected [bold]{safe_str(removed_email, defang=False)}[/] "
-            f"(remote_revoked={revoked_remote}). Existing local investigations were kept."
+            f" [{theme.get('ok')}]{g.check}[/] Disconnected [bold]{safe_markup(removed_email, defang=False)}[/] "
+            f"(remote_revoked={revoked_remote}). {kept_note}"
         )
     else:
         console.print(f" [{theme.get('text.muted')}]No stored Gmail credentials to remove.[/]")

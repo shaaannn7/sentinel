@@ -61,6 +61,16 @@ KNOWN_FLAGS = (
     "--timeout",
     "--check",
     "--purge",
+    "--query",
+    "--label",
+    "--spam",
+    "--limit",
+    "--since",
+    "--incremental",
+    "--no-incremental",
+    "--dry-run",
+    "--only-threats",
+    "--force",
 )
 
 
@@ -232,6 +242,31 @@ def build_parser() -> SentinelArgumentParser:
     p_gmail_disconnect.add_argument("--json", action="store_true")
     p_gmail_disconnect.add_argument("--output", choices=("table", "json", "plain"), default="table")
 
+    p_gmail_scan = gmail_sub.add_parser("scan", help="Fetch and analyze Gmail messages read-only")
+    p_gmail_scan.add_argument("--query", default=None, help="Gmail search query (default newer_than:7d)")
+    p_gmail_scan.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        help="Gmail label to filter (repeatable; default INBOX)",
+    )
+    p_gmail_scan.add_argument("--spam", action="store_true", help="Include Spam folder messages")
+    p_gmail_scan.add_argument("-n", "--limit", type=int, default=50, help="Max messages to scan (1..500)")
+    p_gmail_scan.add_argument("--since", default=None, help="Scan messages since YYYY-MM-DD or ISO date")
+    p_gmail_scan.add_argument(
+        "--incremental",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use history cursor for incremental sync when available",
+    )
+    p_gmail_scan.add_argument("--dry-run", action="store_true", help="Preview matching IDs without downloading bodies")
+    p_gmail_scan.add_argument("--only-threats", action="store_true", help="Display only suspicious/malicious results")
+    p_gmail_scan.add_argument("--force", action="store_true", help="Re-analyze already scanned Gmail messages")
+    p_gmail_scan.add_argument("--ai", action="store_true", help="Run AI multi-agent enrichment")
+    p_gmail_scan.add_argument("--exit-code", action="store_true", help="Return verdict-based exit code (0/2/3)")
+    p_gmail_scan.add_argument("--json", action="store_true")
+    p_gmail_scan.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
     return parser
 
 
@@ -319,6 +354,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 from sentinel_cli.commands.gmail_cmd import (
                     run_gmail_connect,
                     run_gmail_disconnect,
+                    run_gmail_scan,
                     run_gmail_status,
                 )
                 if action == "connect":
@@ -336,6 +372,26 @@ def main(argv: Optional[List[str]] = None) -> int:
                         err_console,
                         theme=theme,
                         check_live=args.check,
+                        output_mode=mode,
+                    )
+                if action == "scan":
+                    return run_gmail_scan(
+                        console,
+                        err_console,
+                        theme=theme,
+                        query=args.query,
+                        labels=args.label,
+                        spam=args.spam,
+                        limit=args.limit,
+                        since=args.since,
+                        incremental=args.incremental,
+                        dry_run=args.dry_run,
+                        only_threats=args.only_threats,
+                        force=args.force,
+                        run_ai=args.ai,
+                        exit_code_mode=args.exit_code,
+                        defang=defang,
+                        quiet=args.quiet,
                         output_mode=mode,
                     )
                 if action == "disconnect":
