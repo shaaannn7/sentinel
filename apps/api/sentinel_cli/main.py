@@ -32,6 +32,7 @@ KNOWN_COMMANDS = (
     "doctor",
     "completion",
     "tui",
+    "gmail",
 )
 
 KNOWN_FLAGS = (
@@ -56,6 +57,10 @@ KNOWN_FLAGS = (
     "--export",
     "--exit-code",
     "--ai",
+    "--no-browser",
+    "--timeout",
+    "--check",
+    "--purge",
 )
 
 
@@ -207,6 +212,26 @@ def build_parser() -> SentinelArgumentParser:
     p_inbox.add_argument("-n", "--limit", type=int, default=20)
     p_inbox.add_argument("extra", nargs="*")
 
+    p_gmail = sub.add_parser("gmail", help="Connect and inspect read-only Gmail account")
+    p_gmail.set_defaults(_gmail_parser=p_gmail)
+    gmail_sub = p_gmail.add_subparsers(dest="gmail_action", metavar="ACTION")
+
+    p_gmail_connect = gmail_sub.add_parser("connect", help="Authorize Gmail read-only via PKCE OAuth")
+    p_gmail_connect.add_argument("--no-browser", action="store_true", help="Print URL instead of opening a browser")
+    p_gmail_connect.add_argument("--timeout", type=float, default=120.0, help="OAuth callback timeout in seconds")
+    p_gmail_connect.add_argument("--json", action="store_true")
+    p_gmail_connect.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
+    p_gmail_status = gmail_sub.add_parser("status", help="Show Gmail OAuth connection and credential status")
+    p_gmail_status.add_argument("--check", action="store_true", help="Verify live token refresh and profile access")
+    p_gmail_status.add_argument("--json", action="store_true")
+    p_gmail_status.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
+    p_gmail_disconnect = gmail_sub.add_parser("disconnect", help="Revoke and delete stored Gmail credentials")
+    p_gmail_disconnect.add_argument("--purge", action="store_true", help="Also remove metadata and cache")
+    p_gmail_disconnect.add_argument("--json", action="store_true")
+    p_gmail_disconnect.add_argument("--output", choices=("table", "json", "plain"), default="table")
+
     return parser
 
 
@@ -285,6 +310,44 @@ def main(argv: Optional[List[str]] = None) -> int:
                     action=args.action,
                     output_mode=mode,
                 )
+
+            if cmd == "gmail":
+                action = getattr(args, "gmail_action", None)
+                if not action:
+                    args._gmail_parser.print_help()
+                    return 0
+                from sentinel_cli.commands.gmail_cmd import (
+                    run_gmail_connect,
+                    run_gmail_disconnect,
+                    run_gmail_status,
+                )
+                if action == "connect":
+                    return run_gmail_connect(
+                        console,
+                        err_console,
+                        theme=theme,
+                        no_browser=args.no_browser,
+                        timeout_seconds=args.timeout,
+                        output_mode=mode,
+                    )
+                if action == "status":
+                    return run_gmail_status(
+                        console,
+                        err_console,
+                        theme=theme,
+                        check_live=args.check,
+                        output_mode=mode,
+                    )
+                if action == "disconnect":
+                    return run_gmail_disconnect(
+                        console,
+                        err_console,
+                        theme=theme,
+                        purge=args.purge,
+                        output_mode=mode,
+                    )
+                args._gmail_parser.print_help()
+                return 2
 
             if cmd == "explain":
                 from sentinel_cli.commands.explain_cmd import run_explain

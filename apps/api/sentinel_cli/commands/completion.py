@@ -6,7 +6,7 @@ import sys
 
 _COMMANDS = (
     "analyze list status dashboard view themes config interactive serve "
-    "inbox brain explain watch doctor completion"
+    "inbox brain explain watch doctor completion gmail"
 )
 
 _BASH = f"""_sentinel_completions() {{
