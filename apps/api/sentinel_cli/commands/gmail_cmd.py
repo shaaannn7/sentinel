@@ -366,6 +366,11 @@ def run_gmail_scan(
     if output_mode == "json":
         payload = {
             "account": report.account_email,
+            "sync_mode": report.sync_mode,
+            "history_fallback_reason": report.history_fallback_reason,
+            "cursor_advanced": report.cursor_advanced,
+            "resumable_pending": report.resumable_pending,
+            "truncated_by_limit": report.truncated_by_limit,
             "query": report.query_used,
             "labels": list(report.label_ids_used),
             "include_spam_trash": report.include_spam_trash,
@@ -376,6 +381,7 @@ def run_gmail_scan(
                 "analyzed": report.analyzed_count,
                 "skipped_duplicate": report.skipped_duplicate_count,
                 "failed": report.failed_count,
+                "transient_failed": report.transient_failed_count,
             },
             "verdict_counts": verdict_counts,
             "bytes_fetched": report.bytes_fetched,
@@ -388,6 +394,7 @@ def run_gmail_scan(
                     "message_id": item.message_id,
                     "thread_id": item.thread_id,
                     "status": item.status,
+                    "retryable": item.retryable,
                     "investigation_id": item.investigation_id,
                     "external_id": item.external_id,
                     "subject": safe_str(item.subject, defang=defang) if item.subject else None,
@@ -421,13 +428,26 @@ def run_gmail_scan(
 
     # Rich table output
     mode_tag = "DRY-RUN" if report.dry_run else "SCANNED"
+    sync_tag = "incremental" if report.sync_mode == "incremental_history" else report.sync_mode
     console.print(
         f"\n [bold {theme.get('text.primary')}]Gmail {mode_tag}[/] · "
-        f"[{theme.get('accent')}]{safe_markup(report.account_email, defang=False)}[/] · "
+        f"[{theme.get('accent')}]{safe_markup(report.account_email, defang=False)}[/] "
+        f"[{theme.get('text.muted')}]({sync_tag})[/] · "
         f"{report.candidate_count} candidate(s), {report.analyzed_count} analyzed, "
         f"{report.skipped_duplicate_count} skipped, {report.failed_count} failed "
         f"({report.elapsed_seconds:.2f}s)"
     )
+
+    if report.history_fallback_reason:
+        err_console.print(
+            f" [{theme.get('warn')}]{g.bang} {safe_markup(report.history_fallback_reason, defang=False)}[/]"
+        )
+
+    if report.resumable_pending:
+        err_console.print(
+            f" [{theme.get('warn')}]{g.bang} Scan stopped with pending items; "
+            "history cursor held so rerunning `sentinel gmail scan` resumes safely.[/]"
+        )
 
     if report.third_party_ai_sent or report.third_party_ti_provider.lower() != "mock":
         console.print(

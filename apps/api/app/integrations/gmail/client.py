@@ -6,6 +6,7 @@ import base64
 import binascii
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import logging
 import random
 import re
@@ -123,10 +124,18 @@ class GmailRawMessage:
 
 
 @dataclass(frozen=True)
+class GmailHistoryMessage:
+    id: str
+    thread_id: Optional[str]
+    label_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class GmailHistoryPage:
     added_message_ids: tuple[str, ...]
     history_id: Optional[str]
     next_page_token: Optional[str]
+    added_messages: tuple[GmailHistoryMessage, ...] = ()
 
 
 def validate_gmail_message_id(message_id: str) -> str:
@@ -237,10 +246,17 @@ def _parse_retry_after(resp: httpx.Response, *, max_sleep: float) -> Optional[fl
     raw = resp.headers.get("Retry-After")
     if not raw:
         return None
+    cleaned = raw.strip()
     try:
-        secs = float(raw.strip())
+        secs = float(cleaned)
     except ValueError:
-        return None
+        try:
+            target_dt = parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError):
+            return None
+        if target_dt.tzinfo is None:
+            target_dt = target_dt.replace(tzinfo=timezone.utc)
+        secs = max(0.0, (target_dt - datetime.now(timezone.utc)).total_seconds())
     if secs < 0:
         return None
     return min(secs, max_sleep)
@@ -503,6 +519,7 @@ class GmailReadOnlyClient:
 
         data = self._get_json("/gmail/v1/users/me/history", params=params)
         added: list[str] = []
+        added_objs: list[GmailHistoryMessage] = []
         seen: set[str] = set()
         for record in data.get("history") or []:
             if not isinstance(record, dict):
@@ -514,8 +531,12 @@ class GmailReadOnlyClient:
                     if mid not in seen:
                         seen.add(mid)
                         added.append(mid)
+                        lbls = tuple(str(x) for x in (msg.get("labelIds") or []) if x)
+                        tid = str(msg.get("threadId") or "").strip() or None
+                        added_objs.append(GmailHistoryMessage(id=mid, thread_id=tid, label_ids=lbls))
         return GmailHistoryPage(
             added_message_ids=tuple(added),
             history_id=str(data.get("historyId") or "").strip() or None,
             next_page_token=str(data.get("nextPageToken") or "").strip() or None,
+            added_messages=tuple(added_objs),
         )
