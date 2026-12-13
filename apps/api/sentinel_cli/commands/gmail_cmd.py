@@ -157,20 +157,22 @@ def run_gmail_connect(
         )
         _sync_account_on_connect(creds.email, creds.granted_scope)
     except GmailConfigError as exc:
-        err_console.print(f"[{theme.get('error')}]{g.cross} {safe_str(exc, defang=False)}[/]")
+        err_console.print(f"[{theme.get('error')}]{g.cross} {safe_markup(exc, defang=False)}[/]")
         err_console.print(
             f"[{theme.get('text.muted')}]Setup guide: docs/integrations/gmail.md (Google Cloud Desktop OAuth setup).[/]"
         )
         return 1
     except (GmailOAuthError, GmailTokenStoreError) as exc:
-        err_console.print(f"[{theme.get('error')}]{g.cross} Gmail connection failed: {safe_str(exc, defang=False)}[/]")
+        err_console.print(
+            f"[{theme.get('error')}]{g.cross} Gmail connection failed: {safe_markup(exc, defang=False)}[/]"
+        )
         return 1
 
     notice_text: Optional[str] = None
     if show_fallback_notice:
         notice_text = f"OS keyring unavailable; refresh token saved in 0600 file: {store.tokens_path}"
         if output_mode != "json":
-            err_console.print(f"[{theme.get('warn')}]{g.bang} {notice_text}[/]")
+            err_console.print(f"[{theme.get('warn')}]{g.bang} {safe_markup(notice_text, defang=False)}[/]")
 
     payload = {
         "connected": True,
@@ -208,7 +210,7 @@ def run_gmail_status(
     try:
         summary = store.status()
     except GmailTokenStoreError as exc:
-        err_console.print(f"[{theme.get('error')}]{g.cross} {safe_str(exc, defang=False)}[/]")
+        err_console.print(f"[{theme.get('error')}]{g.cross} {safe_markup(exc, defang=False)}[/]")
         return 1
 
     from app.db.session import SessionLocal
@@ -274,7 +276,7 @@ def run_gmail_status(
     tbl.add_row("Refresh Token", summary.token_suffix)
     if summary.token_expires_at:
         tbl.add_row("Access Expires", summary.token_expires_at)
-    tbl.add_row("History Cursor", db_stats.history_id or "(none)")
+    tbl.add_row("History Cursor", safe_markup(db_stats.history_id or "(none)", defang=False))
     tbl.add_row("Last Scan", last_scan_iso or "(never)")
     tbl.add_row("Scanned Emails", str(db_stats.scanned_count))
     if token_valid is True:
@@ -368,7 +370,7 @@ def run_gmail_scan(
                 msg = f"{label}: {current}/{total}"
                 if msg != last_stage["label"]:
                     last_stage["label"] = msg
-                    err_console.print(f" [{theme.get('text.muted')}]{msg}[/]")
+                    err_console.print(f" [{theme.get('text.muted')}]{safe_markup(msg, defang=False)}[/]")
 
         report = execute_gmail_scan(
             db,
@@ -385,7 +387,7 @@ def run_gmail_scan(
         GmailOAuthError,
         GmailConfigError,
     ) as exc:
-        err_console.print(f"[{theme.get('error')}]{g.cross} Gmail scan failed: {safe_str(exc, defang=False)}[/]")
+        err_console.print(f"[{theme.get('error')}]{g.cross} Gmail scan failed: {safe_markup(exc, defang=False)}[/]")
         return 1
     finally:
         db.close()
@@ -536,9 +538,10 @@ def run_gmail_scan(
                 subj_safe = _format_untrusted_markup(item.subject or "(no subject)", max_len=84, defang=defang)
                 sndr_safe = _format_untrusted_markup(item.sender or "(unknown)", max_len=42, defang=defang)
                 dup_note = " [dim](cached)[/]" if item.status == "skipped_duplicate" else ""
+                ext_safe = safe_markup(item.external_id, defang=False)
                 console.print(
                     f"   [{style}]{sym} {score_val} {label:<10}[/]  {subj_safe}   "
-                    f"[{theme.get('text.muted')}]{sndr_safe} ({item.external_id})[/]{dup_note}"
+                    f"[{theme.get('text.muted')}]{sndr_safe} ({ext_safe})[/]{dup_note}"
                 )
                 if item.top_findings:
                     reasons = " · ".join(
@@ -581,7 +584,7 @@ def run_gmail_disconnect(
         creds = store.load()
     except GmailTokenStoreError as exc:
         err_console.print(
-            f"[{theme.get('warn')}]{g.bang} {safe_str(exc, defang=False)}; clearing local credentials.[/]"
+            f"[{theme.get('warn')}]{g.bang} {safe_markup(exc, defang=False)}; clearing local credentials.[/]"
         )
 
     revoked_remote = False
@@ -627,7 +630,10 @@ def run_gmail_disconnect(
         return 0
 
     if revoke_warning:
-        err_console.print(f"[{theme.get('warn')}]{g.bang} Remote revocation skipped/failed: {revoke_warning}[/]")
+        err_console.print(
+            f"[{theme.get('warn')}]{g.bang} Remote revocation skipped/failed: "
+            f"{safe_markup(revoke_warning, defang=False)}[/]"
+        )
     if removed_email:
         kept_note = (
             f"Purged {purged_investigations} linked investigation(s)."

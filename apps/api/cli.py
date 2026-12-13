@@ -1031,7 +1031,7 @@ import tempfile
 
 # Well-known IMAP server presets
 IMAP_PRESETS: Dict[str, Dict[str, Any]] = {
-    "gmail":   {"host": "imap.gmail.com",          "port": 993, "label": "Gmail"},
+    "gmail":   {"host": "imap.gmail.com",          "port": 993, "label": "Gmail (DEPRECATED — use 'sentinel gmail')"},
     "outlook": {"host": "imap-mail.outlook.com",    "port": 993, "label": "Outlook / Hotmail"},
     "yahoo":   {"host": "imap.mail.yahoo.com",      "port": 993, "label": "Yahoo Mail"},
     "apple":   {"host": "imap.mail.me.com",         "port": 993, "label": "Apple iCloud Mail"},
@@ -1106,6 +1106,11 @@ def run_inbox_command(args) -> None:
             provider = choice.lower() if choice.lower() in IMAP_PRESETS else "gmail"
 
     preset = IMAP_PRESETS.get(provider, IMAP_PRESETS["custom"])
+    if provider == "gmail":
+        err_console.print(
+            f"[{t['warning']}]! Note: 'sentinel inbox --provider gmail' (IMAP App Password) is deprecated. "
+            "Prefer OAuth PKCE via 'sentinel gmail connect' and 'sentinel gmail scan'.[/]"
+        )
 
     if not host:
         if preset["host"]:
@@ -1679,7 +1684,7 @@ def legacy_main(argv: Optional[List[str]] = None) -> None:
     inbox_parser = subparsers.add_parser("inbox", help="Connect to your email inbox and analyze live emails")
     inbox_parser.add_argument(
         "--provider", choices=list(IMAP_PRESETS.keys()),
-        help="Email provider shortcut (gmail, outlook, yahoo, apple, zoho, custom)",
+        help="Email provider preset (outlook, yahoo, apple, zoho, custom; 'gmail' deprecated — use 'sentinel gmail')",
     )
     inbox_parser.add_argument("--host",    help="Custom IMAP hostname (overrides --provider)")
     inbox_parser.add_argument("--port",    type=int, default=993, help="IMAP port (default 993 SSL)")

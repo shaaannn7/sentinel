@@ -84,7 +84,10 @@ def _validate_base_url(
     allowed_prod_hosts: frozenset[str],
 ) -> tuple[str, bool]:
     cleaned = raw_url.strip().rstrip("/")
-    parsed = urlsplit(cleaned)
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError as exc:
+        raise GmailConfigError(f"{env_name} is not a valid URL: {exc}") from exc
     if not parsed.scheme or not parsed.netloc or not parsed.hostname:
         raise GmailConfigError(f"{env_name} must be a valid URL with scheme and host")
     if parsed.username or parsed.password:
@@ -99,6 +102,10 @@ def _validate_base_url(
     if host in allowed_prod_hosts:
         if scheme != "https":
             raise GmailConfigError(f"{env_name} targeting Google endpoints must use https://")
+        if parsed.port not in (None, 443) or parsed.path not in ("", "/"):
+            raise GmailConfigError(
+                f"{env_name} targeting Google endpoints must be a root HTTPS origin without custom port or path"
+            )
         return cleaned, False
 
     if is_loopback:

@@ -118,9 +118,11 @@ def build_parser() -> SentinelArgumentParser:
             "Examples:\n"
             "  sentinel analyze email.eml\n"
             "  sentinel analyze email.eml --full --exit-code\n"
+            "  sentinel gmail connect && sentinel gmail scan --only-threats\n"
+            "  sentinel gmail status && sentinel gmail disconnect\n"
             "  sentinel list -n 10 --output plain\n"
             "  sentinel doctor\n\n"
-            "Exit codes (with --exit-code on analyze):\n"
+            "Exit codes (with --exit-code on analyze or gmail scan):\n"
             "  0  completed, benign\n"
             "  1  error\n"
             "  2  completed, suspicious\n"
@@ -132,9 +134,21 @@ def build_parser() -> SentinelArgumentParser:
     parser.add_argument("--border", help="Border style: rounded, heavy, double, minimal, ascii, none")
     parser.add_argument("--no-banner", action="store_true", help="Suppress startup banner")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="Color mode")
-    parser.add_argument("--no-animation", "--reduced-motion", dest="no_animation", action="store_true", help="Disable animations")
+    parser.add_argument(
+        "--no-animation",
+        "--reduced-motion",
+        dest="no_animation",
+        action="store_true",
+        help="Disable animations",
+    )
     parser.add_argument("--no-pager", action="store_true", help="Disable pager for long output")
-    parser.add_argument("--raw", "--no-defang", dest="no_defang", action="store_true", help="Show raw URLs/IPs without defanging")
+    parser.add_argument(
+        "--raw",
+        "--no-defang",
+        dest="no_defang",
+        action="store_true",
+        help="Show raw URLs/IPs without defanging",
+    )
     parser.add_argument("--defang", dest="no_defang", action="store_false", help="Defang URLs and IPs (default)")
     parser.add_argument("-q", "--quiet", action="store_true", help="Minimal output")
     parser.add_argument("--verbose", action="store_true", help="Verbose output")
@@ -214,7 +228,11 @@ def build_parser() -> SentinelArgumentParser:
     p_explain.add_argument("--output", choices=("table", "json", "plain"), default="table")
 
     p_inbox = sub.add_parser("inbox", help="Fetch and analyze IMAP inbox")
-    p_inbox.add_argument("--provider", default=None)
+    p_inbox.add_argument(
+        "--provider",
+        default=None,
+        help="IMAP preset (outlook, yahoo, apple, zoho, custom; 'gmail' deprecated — use 'sentinel gmail')",
+    )
     p_inbox.add_argument("--host", default=None)
     p_inbox.add_argument("--port", type=int, default=993)
     p_inbox.add_argument("--user", default=None)
