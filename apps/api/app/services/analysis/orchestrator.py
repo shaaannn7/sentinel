@@ -37,6 +37,20 @@ ANALYSIS_STAGES = ("AUTHENTICATION_ANALYSIS", "HEADER_ANALYSIS", "URL_ANALYSIS",
                    "IP_ANALYSIS", "ATTACHMENT_ANALYSIS", "CONTENT_ANALYSIS", "SCORING", "TIMELINE")
 
 
+def _emit_progress(
+    callback: Callable[[str, str, dict], None] | None,
+    event: str,
+    stage: str,
+    payload: dict,
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback(event, stage, payload)
+    except Exception as exc:
+        logger.debug("analysis_progress_callback_failed stage=%s err=%s", stage, type(exc).__name__)
+
+
 class AnalysisOrchestrator:
     """Reusable orchestration facade for API handlers and future workers."""
 
@@ -64,11 +78,7 @@ def run(
     stage_records = []
     for function, stage in zip(functions, stage_names, strict=True):
         started = datetime.now(timezone.utc)
-        if progress_callback is not None:
-            try:
-                progress_callback("stage_started", stage, {})
-            except Exception:
-                pass
+        _emit_progress(progress_callback, "stage_started", stage, {})
         logger.info("analysis_stage_started", extra={"investigation_id": investigation_id, "stage": stage})
         with start_span(
             "sentinel.analysis.stage",
@@ -82,15 +92,12 @@ def run(
         finished = datetime.now(timezone.utc)
         outcome = "completed" if result.success else "failed"
         duration_ms = int((finished - started).total_seconds() * 1000)
-        if progress_callback is not None:
-            try:
-                progress_callback(
-                    "stage_completed",
-                    stage,
-                    {"status": outcome, "duration_ms": duration_ms, "findings": len(result.findings)},
-                )
-            except Exception:
-                pass
+        _emit_progress(
+            progress_callback,
+            "stage_completed",
+            stage,
+            {"status": outcome, "duration_ms": duration_ms, "findings": len(result.findings)},
+        )
         record_stage_duration(stage, outcome, (finished - started).total_seconds())
         results.append(result)
         logger.info("analysis_stage_completed", extra={"investigation_id": investigation_id, "stage": stage,
@@ -100,21 +107,14 @@ def run(
         all_evidence.extend(result.evidence)
         stage_records.append((stage, result, started, finished))
     all_evidence = unique_evidence(all_evidence, namespace=investigation_id)
-    if progress_callback is not None:
-        try:
-            progress_callback("stage_started", "SCORING", {})
-        except Exception:
-            pass
+    _emit_progress(progress_callback, "stage_started", "SCORING", {})
     score = calculate(all_findings, len(all_evidence), parsed)
-    if progress_callback is not None:
-        try:
-            progress_callback(
-                "stage_completed",
-                "SCORING",
-                {"verdict": score.verdict, "score": score.score, "confidence": score.confidence},
-            )
-        except Exception:
-            pass
+    _emit_progress(
+        progress_callback,
+        "stage_completed",
+        "SCORING",
+        {"verdict": score.verdict, "score": score.score, "confidence": score.confidence},
+    )
     timeline = build(parsed, results)
 
     # ── Advisory Brain Enrichment Layer ──────────────────────────────────────
