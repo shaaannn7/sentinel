@@ -1,7 +1,7 @@
 # Stage 0 Read-Only Terminal UI Audit
 
 **Branch:** `ui/terminal-redesign`  
-**Audit Targets:** [`apps/api/cli.py`](../../apps/api/cli.py) (`1,741` lines), [`apps/api/app/watch.py`](../../apps/api/app/watch.py) (`258` lines), [`sentinel`](../../sentinel) (`41` lines), [`apps/api/app/cli.py`](../../apps/api/app/cli.py) (`86` lines)  
+**Audit Targets:** `apps/api/cli.py` (`1,741` lines), `apps/api/app/watch.py` (`258` lines), `sentinel` (`41` lines), `apps/api/app/cli.py` (`86` lines)
 **Before Captures:** [`docs/ui/before/`](./before/) (`49` `.txt` + `.svg` + PTY captures across all 5 fixtures, banner sizes/modes, `status`, `list`, `view`, `brain status`, `interactive`, `watch`, and `--help`)  
 **Backend Regression Baseline:** `232 passed` (`0` failed, `0` skipped in `30.25s`) via `pytest -q`
 
@@ -149,10 +149,10 @@ Evaluated `154` foreground/background pairs across all `7` themes in `THEMES`: *
 
 | Prompt Section 2 Claim | Verified Fact |
 | --- | --- |
-| `cli.py` is ~`1,846` lines | Actual length is **`1,741` lines** ([`apps/api/cli.py`](../../apps/api/cli.py)), plus `258` lines in [`apps/api/app/watch.py`](../../apps/api/app/watch.py) and `86` lines in [`apps/api/app/cli.py`](../../apps/api/app/cli.py) (Phase 9 operational CLI). |
+| `cli.py` is ~`1,846` lines | Actual length is **`1,741` lines** (`apps/api/cli.py`), plus `258` lines in `apps/api/app/watch.py` and `86` lines in `apps/api/app/cli.py` (Phase 9 operational CLI). |
 | Default banner showed Matrix Hacker | `DEFAULT_CONFIG["theme"]` in code is **`"cyberpunk"` (`Cyberpunk Neon`)** (`cli.py:175`). Matrix only appears when overridden in `~/.sentinel_config.json`. |
 | `_terminal_width()` clamps width (`72–132`) everywhere | `_terminal_width()` exists (`cli.py:301`), but **only one Panel in the entire CLI uses it** (`cli.py:378`); every other panel/table uses raw console width or `expand=True`. |
-| Two taglines disagree (`cli.py` vs `"Evidence-first ... modern SOC investigations"`) | Four different taglines exist inside `cli.py`/`banner`, and current [`README.md`](../../README.md) reads `"Evidence-first email threat detection across CLI, FastAPI, and Web Console."` |
+| Two taglines disagree (`cli.py` vs `"Evidence-first ... modern SOC investigations"`) | Four different taglines exist inside `cli.py`/`banner`, and current `README.md` reads `"Evidence-first email threat detection across CLI, FastAPI, and Web Console."` |
 | Only heavy sklearn import slows startup | `--help` (`864.5 ms`) and `status` (`1,024.5 ms`) do **not** import `sklearn` yet (`Brain` loads lazily in `orchestrator.run()` adding ~4.5s inside `analyze`); `--help` latency is caused by eager `app.db.base`, `app.db.session`, `sqlalchemy`, `fastapi`, and `pydantic_settings` imports. |
 | Undiscovered in Section 2 | (1) `analyze`/`view` **crash** on `attachment-risk.eml` due to CSS `font-mono` in `cli.py:673`; (2) `--export` **always fails** (`record=False` on `Console`); (3) `--json` prints stdout `Progress` spinner frames before JSON unless animations disabled; (4) `status --animate` sleeps a fake `540 ms`. |
 
