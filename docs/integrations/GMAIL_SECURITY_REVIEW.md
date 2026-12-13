@@ -16,6 +16,25 @@
   - **Zero New Dependencies:** Implemented cleanly atop existing `httpx`, `sqlalchemy`, `alembic`, and `rich` dependencies (`keyring` optional with runtime fallback).
 - **Live Release Gate (Blocked for Automated Harness):** Live interactive Google Cloud Console OAuth consent + real `@gmail.com` inbox verification cannot execute in an offline sandbox without browser interaction and user-owned OAuth credentials; covered by the manual owner checklist in [gmail.md](gmail.md#owner-manual-live-gmail-verification-checklist-blocked-for-automated-agents).
 
+### 1.1 Skills Coverage Matrix (Per Audit Plan)
+
+| Skill | Availability | Role & Execution Summary |
+| --- | --- | --- |
+| `semgrep-rule-creator` | **Present & Used** | Authored and `--test`-validated all 5 Gmail Semgrep rules under `.semgrep/`. |
+| `differential-review` | **Present & Used** | Audited full `96c72db..HEAD` branch diff and Stage 5 hardening changes. |
+| `variant-analysis` | **Present & Used** | Swept `sentinel_cli/commands/` for sibling secret-logging and unescaped Rich markup patterns. |
+| `fp-check` | **Present & Used** | Filtered variant sweep hits to separate confirmed email-input risks from local-only/false positives. |
+| `supply-chain-risk-auditor` | **Present & Used** | Verified zero new base dependencies (`httpx` + stdlib; optional `keyring` guarded). |
+| `attacking-oauth-oidc` | **Present & Used** | Attacked local loopback PKCE flow via `FakeGmailServer` (state CSRF, replay, downscoping, `invalid_grant`). |
+| `exploiting-ssrf` | **Present & Used** | Audited base URL overrides, userinfo/metadata blocks, bracketed IPv6 parsing, `302` non-following, and body URL non-fetching. |
+| `testing-web-applications` | **Present & Used** | Tested `127.0.0.1` loopback listener method rejections (`405`), path checks (`404`), CSRF flood cap, and security headers. |
+| `reporting-security-findings` | **Present & Used** | Structured this audit report and remediation/disposition tables. |
+| `bug-reaper` | **Present & Used** | Adversarial pass across URL validation, exception formatting, and token storage edge cases. |
+| `insecure-defaults` | **Missing (Unavailable)** | Substituted manual default-audit checklist + unit tests (`0700`/`0600` perms, symlink refusal, fail-closed scopes/endpoints). |
+| `static-analysis` | **Missing (Unavailable)** | Substituted local `semgrep` binary running `.semgrep/*.yaml` + static AST invariants (`test_gmail_package_static_ast_invariants`). |
+| `attacking-jwt` | **Skipped (N/A)** | Gmail CLI does not parse ID tokens; identity comes strictly from `/gmail/v1/users/me/profile` over `gmail.readonly`. |
+| `testing-apis` | **Skipped (N/A)** | Server-side interactive OAuth routes were deferred to keep this milestone strictly local CLI. |
+
 ---
 
 ## 2. Trust Boundary & Control Analysis
@@ -47,26 +66,29 @@
 
 ## 3. Security Findings, Triage (`fp-check`), & Remediations
 
-### 3.1 Resolved in Stage 5
+### 3.1 Resolved & Accepted Findings
 
-| ID | Severity | Component | Finding & Remediation | Verification |
-| --- | --- | --- | --- | --- |
-| **GMAIL-01** | Low/Hardening | `app/integrations/gmail/config.py` | Malformed bracketed IPv6 override `http://[::1]:8080@evil.example.net` raised raw `ValueError` inside Python 3.14 `urllib.parse.urlsplit` instead of `GmailConfigError`, and official Google hosts lacked explicit port/path checks (`https://gmail.googleapis.com:8443/custom`). Wrapped `urlsplit` in `try/except ValueError -> GmailConfigError` and enforced `port in (None, 443)` + `path in ("", "/")` for `allowed_prod_hosts`. | `test_ssrf_endpoint_override_bypasses_blocked` (`7/7` cases passing) |
-| **GMAIL-02** | Low | `sentinel_cli/commands/gmail_cmd.py` | Error/warning format strings (`exc`, `notice_text`, `revoke_warning`, `db_stats.history_id`, `item.external_id`) used `safe_str` or raw string interpolation instead of `safe_markup` inside Rich markup console/table strings. Updated all remaining console/table interpolation sites to `safe_markup(..., defang=False)`. | Custom Semgrep Rule 5 (`0` findings) & `test_gmail_cli_outputs.py` |
-| **GMAIL-03** | Info/CI | `.gitleaks.toml` | Initial `1//[0-9A-Za-z_-]{20,}` rule triggered false positives inside base64 `.eml` training corpus blobs, and synthetic fixtures in `test_gmail_cli_oauth.py` matched history scan. Tightened rule with start/delimiter prefix via `secretGroup = 1` and allowlisted strictly the 5 named synthetic canary/test fixture literals while keeping full detection for real `GOCSPX-`, `ya29.`, `1//`, and Desktop client JSON secrets. | `gitleaks git --log-opts="96c72db..HEAD"` (`0` leaks) + positive `/tmp` smoke test (`4` detections) |
+| ID | Severity | File & Line | Skill / Tool | `fp-check` | Finding & Disposition |
+| --- | --- | --- | --- | --- | --- |
+| **GMAIL-01** | Low / Hardening | `apps/api/app/integrations/gmail/config.py:86-112` | `exploiting-ssrf`, `bug-reaper` | **Confirmed** | **Fixed:** Malformed bracketed IPv6 override `http://[::1]:8080@evil.example.net` raised raw `ValueError` in Python 3.14 `urlsplit` instead of `GmailConfigError`, and official Google hosts lacked explicit non-443 port/path checks. Wrapped `urlsplit` in `GmailConfigError` and restricted official hosts to root `/` port `443`/unset (`test_ssrf_endpoint_override_bypasses_blocked`). |
+| **GMAIL-02** | Low | `apps/api/sentinel_cli/commands/gmail_cmd.py:160-631` | `semgrep-rule-creator`, `differential-review` | **Confirmed** | **Fixed:** Exception/warning/cursor strings (`exc`, `notice_text`, `revoke_warning`, `db_stats.history_id`, `item.external_id`) used `safe_str` or raw interpolation inside Rich markup f-strings. Switched all sites to `safe_markup(..., defang=False)` (`0` Semgrep Rule 5 findings). |
+| **GMAIL-03** | Info / CI | `.gitleaks.toml:25-44` | `bug-reaper`, `gitleaks` | **Confirmed** | **Fixed:** Naive `1//[0-9A-Za-z_-]{20,}` matched base64 `.eml` training corpus blobs, and synthetic fixtures in `test_gmail_cli_oauth.py` tripped branch history scans. Anchored rule via delimiter/start group (`secretGroup = 1`) and allowlisted strictly the 5 synthetic canary/fixture tokens while verifying `4/4` synthetic leak detection. |
+| **GMAIL-04** | Info / Accepted | `apps/api/app/integrations/gmail/oauth.py:243-246` | `attacking-oauth-oidc` | **Accepted Design** | **Accepted with Reason:** `_validate_granted_scope` returns `GMAIL_READONLY_SCOPE` only when `raw_scope` is completely empty per RFC 6749 §5.1 (some OAuth servers omit `scope` on token refresh when unchanged), while strictly rejecting any explicit scope missing `gmail.readonly` or including any broad/write mail scope (`test_downscoped_token_response_is_rejected_without_saving`). |
 
-### 3.2 Out-of-Scope Pre-Existing Variants Identified (`variant-analysis`)
+### 3.2 Out-of-Scope Pre-Existing Variants Identified (`variant-analysis` + `fp-check`)
 
-| Location | Observation & `fp-check` Triage | Disposition |
-| --- | --- | --- |
-| `sentinel_cli/commands/report.py:258-266`, `sentinel_cli/commands/explain_cmd.py:126` | **Confirmed Variant:** `sentinel view <id>` and `sentinel analyze` pass untrusted `inv.sender` / `inv.subject` and `report.narrative` through `safe_str(...)` (control/defang strip without `rich.markup.escape`) inside Rich markup console f-strings. `sentinel gmail scan` already avoids this via `_format_untrusted_markup`. | Left untouched to keep Stage 5 scoped strictly to Gmail CLI; recommended as a follow-up CLI UI fix. |
-| `sentinel_cli/commands/brain_cmd.py:42`, `sentinel_cli/commands/interactive.py:173` | Flagged by Semgrep Rule 5 cross-command sweep for unescaped `{exc}` in `err_console.print(...)`. Triaged as **low risk / local-only**: `brain_cmd` prints local JSON file parse error for `meta_path`, and `interactive` prints `shlex.split` error for user's own REPL input. | Recorded as informational only; out of Gmail scope. |
+Of `4` sibling Rich-markup matches discovered outside Gmail modules during `variant-analysis`, **`2` were confirmed variants** and **`2` were filtered out by `fp-check` as low-risk local-only strings**:
+
+| File & Line | Skill / Tool | `fp-check` | Disposition |
+| --- | --- | --- | --- |
+| `apps/api/sentinel_cli/commands/report.py:258-266`, `apps/api/sentinel_cli/commands/explain_cmd.py:126` | `variant-analysis` | **Confirmed Variant** | `sentinel view <id>` and `sentinel analyze` pass untrusted `inv.sender`/`inv.subject` and `report.narrative` through `safe_str` (without `rich.markup.escape`) inside Rich markup console f-strings. Left untouched to keep scope strictly within Gmail CLI; recommended as a follow-up UI fix. |
+| `apps/api/sentinel_cli/commands/brain_cmd.py:42`, `apps/api/sentinel_cli/commands/interactive.py:173` | `semgrep-rule-creator` (Rule 5 cross-CLI sweep), `variant-analysis` | **False Positive (Filtered)** | Removed from security findings: `brain_cmd` renders local filesystem JSON errors on `meta_path`, and `interactive` renders `shlex.split` errors from the operator's own terminal input (no remote/untrusted mail data crosses either sink). |
 
 ---
 
-## 4. Custom Semgrep Rules & CI Placement Note
+## 4. Custom Semgrep Rules & CI Enforcement
 
-Per the implementation plan, these 5 custom Semgrep rules were authored and validated under `/tmp/gmail-semgrep-rules/` (paired `# ruleid:` and `# ok:` tests passing `5/5`, and `0` findings across all 10 Gmail modules/migration/test files). **They have NOT been committed under `.semgrep/` yet pending owner approval.**
+All 5 custom Semgrep rules and their paired `# ruleid:` / `# ok:` regression tests are committed under `.semgrep/` and enforced in CI via the `semgrep-gmail` job in `.github/workflows/ci.yml` (`5/5` rule test suites passing, `0` findings across `10` Gmail targets):
 
 ```yaml
 # 1. gmail-non-get-http.yaml
