@@ -82,4 +82,21 @@ Branch: `feat/gmail-integration` (branched from `ui/terminal-redesign` @ `96c72d
 1. **Fixed — Premature `history_id` cursor write before scanning finished**: Previously `scan.py` stored `profile.history_id` onto `gmail_accounts.history_id` immediately upon `get_profile()`, which caused a dry-run, filtered query scan, or mid-batch failure/interruption to lose the baseline cursor for unanalyzed messages. Cursor updates now occur ONLY post-batch on clean completion of unfiltered scans (`transient_failed_count == 0 and not truncated_by_limit`).
 2. **Fixed — Preserving cursor across partial failures and `--limit` caps**: Rate-limit exhaustion (`GmailRateLimitError`), network timeouts, or `--limit` truncation now set `resumable_pending=True` and hold `history_id` unchanged so rerunning resumes cleanly via DB deduplication without missing messages.
 
+---
+
+## Stage 4 — Findings Output, Filtering, Exit Codes, & Safe Rendering
+
+### Files Added / Modified
+- `apps/api/sentinel_cli/commands/gmail_cmd.py`:
+  - Severity-ranked `Findings` / `Threat findings` display (`MALICIOUS` -> `SUSPICIOUS` -> `BENIGN` by descending score), dedicated `Failed items` section with `(retryable)` / `(skipped)` tags, and `sentinel view` / `--only-threats --json` action hints.
+  - Real-time human-readable stage progress (`Checking message metadata`, `Fetching raw RFC 822 messages`, `Analyzing messages locally`).
+  - Safe untrusted text ordering (`_format_untrusted_markup`: strip ANSI/control/bidi chars and defang URLs BEFORE truncation, then `rich.markup.escape` AFTER truncation so truncation cannot split backslash escapes or lose display space to ESC sequences).
+  - Clear AI/TI disclosure notices for both mock (`no message data left this machine`) and active external providers.
+- `apps/api/app/tests/test_gmail_cli_outputs.py` (severity ordering, live progress counts, `--only-threats` across table/plain/JSON, `--exit-code` matrix `0`/`1`/`2`/`3` vs default `0`, hostile OSC/CSI/bidi/zero-width/Rich/XSS HTML export safety, and AI/TI disclosure verification).
+
+### Display & Rendering Bugs Caught & Fixed in Stage 4
+1. **Fixed — Truncate/escape ordering hazard**: Fixed `safe_markup(truncate_text(...))` in `gmail_cmd.py` to strip control sequences and defang URLs BEFORE truncating, and run `rich.markup.escape` LAST so long control sequences cannot exhaust subject width and truncation never splits Rich escape backslashes.
+2. **Fixed — Rich tag parsing on `[retryable]` status label**: Changed `[retryable]`/`[skipped]` in formatted error line to `(retryable)`/`(skipped)` so Rich renders them literally inside error-styled strings.
+
+
 
