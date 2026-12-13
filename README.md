@@ -75,12 +75,15 @@ python3 -m venv .venv && source .venv/bin/activate && pip install --no-deps --re
 ./sentinel list -n 10
 ```
 
-Launch the interactive shell or watch a dropbox directory for `.eml` files:
+Launch the interactive shell, scan a connected Gmail inbox read-only, or watch a dropbox directory for `.eml` files:
 
 ```bash
 ./sentinel
+./sentinel gmail connect && ./sentinel gmail scan --only-threats
 ./sentinel watch ./inbox-drop
 ```
+
+> See [docs/integrations/gmail.md](docs/integrations/gmail.md) for Google Cloud Desktop OAuth setup, query recipes, and read-only guarantees.
 
 ---
 
@@ -174,6 +177,7 @@ Key defaults follow **fail-closed production posture** ([config.py](apps/api/app
 | `MAX_PARSE_SECONDS` | Per-message parse budget | `5.0` |
 | `ML_MODEL_SHA256` / `ML_MODEL_SIGNING_KEY` | Optional runtime SHA-256 override & HMAC metadata signature verification | uses `manifest.py` pin |
 | `THREAT_MEMORY_PATH` | Isolated runtime path for `MemoryStore` JSON | `${UPLOAD_DIR}/threat_memory.json` |
+| `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` | Optional Google Desktop OAuth 2.0 credentials for `sentinel gmail` CLI (PKCE) | unset (or `~/.config/sentinel/gmail_client.json`) |
 
 ### Core Security Controls
 

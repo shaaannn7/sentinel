@@ -98,5 +98,21 @@ Branch: `feat/gmail-integration` (branched from `ui/terminal-redesign` @ `96c72d
 1. **Fixed — Truncate/escape ordering hazard**: Fixed `safe_markup(truncate_text(...))` in `gmail_cmd.py` to strip control sequences and defang URLs BEFORE truncating, and run `rich.markup.escape` LAST so long control sequences cannot exhaust subject width and truncation never splits Rich escape backslashes.
 2. **Fixed — Rich tag parsing on `[retryable]` status label**: Changed `[retryable]`/`[skipped]` in formatted error line to `(retryable)`/`(skipped)` so Rich renders them literally inside error-styled strings.
 
+---
 
+## Stage 5 — Security Hardening, Secret Scanning, Deprecation, & Documentation
+
+### Files Added / Modified
+- `apps/api/sentinel_cli/main.py` & `apps/api/cli.py`: added `sentinel gmail` CLI epilog examples + exit code table and deprecated `inbox --provider gmail` with a warning pointing to `sentinel gmail connect` while keeping `inbox` functional.
+- `.gitignore`, `.pre-commit-config.yaml`, `.gitleaks.toml`, `.env.example`: ignored local `gmail_client.json` / `gmail_tokens.json` / `.gmail_*.lock`, blocked committing Gmail OAuth JSONs via pre-commit hook, added custom Gitleaks rules (`GOCSPX-`, `ya29.*`, `1//*`, Desktop `installed` JSON) with tight synthetic allowlists, and documented optional `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET`.
+- `apps/api/app/integrations/gmail/config.py`: hardened `_validate_base_url` to wrap malformed bracketed IPv6 `urlsplit` `ValueError`s into `GmailConfigError` and forbid non-443 ports or custom path prefixes on official Google hosts.
+- `apps/api/sentinel_cli/commands/gmail_cmd.py`: wrapped remaining exception, warning, history cursor, and `external_id` console/table interpolations with `safe_markup(..., defang=False)`.
+- `apps/api/app/tests/test_gmail_cli_security.py`: verified loopback-only HTTP contact invariant (`{"127.0.0.1"}` with external body URLs un-fetched), SSRF bypass blocks, `302` redirect refusal, static AST invariants, zero body-canary leaks in logs/HTML exports, and `inbox --provider gmail` deprecation parity (`11` tests).
+- `docs/integrations/gmail.md`, `docs/integrations/GMAIL_SECURITY_REVIEW.md`, `README.md`, `docs/security/threat-model.md`, `mkdocs.yml`: full operator setup guide (with Google Cloud Console walkthrough, query recipes, troubleshooting, Enterprise/API mode follow-up design note, and blocked live manual checklist), custom Semgrep rule definitions & security audit report, threat model update, and navigation links.
+
+### Security Findings & Triage Summary in Stage 5
+1. **Fixed (`config.py`)**: Malformed bracketed IPv6 override `http://[::1]:8080@evil.example.net` raised uncaught `ValueError` in `urllib.parse.urlsplit`; now wrapped in `GmailConfigError`, and official Google hosts forbid custom ports/paths.
+2. **Fixed (`gmail_cmd.py`)**: Remaining exception/warning/cursor strings switched from `safe_str` / raw interpolation to `safe_markup(..., defang=False)`.
+3. **Fixed (`.gitleaks.toml`)**: Anchored `google-oauth-refresh-token` via delimiter/start group (`secretGroup = 1`) to stop matching `.eml` corpus base64 payloads, and allowlisted strictly the 5 synthetic Stage 1 fixture tokens while confirming positive leak detection on realistic `GOCSPX-`/`ya29.`/`1//`/Desktop JSON secrets.
+4. **Triaged Out-of-Scope Pre-Existing Variants**: Documented `report.py:258-266` and `explain_cmd.py:126` (`safe_str` without `rich.markup.escape` on `sentinel view` / `analyze`) plus informational `brain_cmd.py:42` & `interactive.py:173` in `GMAIL_SECURITY_REVIEW.md` without modifying unrelated commands.
 
