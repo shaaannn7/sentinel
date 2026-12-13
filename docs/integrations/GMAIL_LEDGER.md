@@ -67,3 +67,19 @@ Branch: `feat/gmail-integration` (branched from `ui/terminal-redesign` @ `96c72d
 3. **Fixed — Local function shadow in CLI handler**: `gmail_cmd.py` defined `def run_gmail_scan` masking imported `scan.run_gmail_scan`; aliased import as `execute_gmail_scan`.
 4. **Confirmed — Pipeline & DB invariants**: Zero write/modify HTTP methods anywhere in `client.py`, `follow_redirects=False` maintained across client & OAuth, existing `analyze`/`inbox`/upload rows unaffected (`source="upload"`), and `disconnect --purge` removes only linked Gmail investigations while preserving manual uploads.
 
+---
+
+## Stage 3 — Incremental History Sync, Backoff, Resume, & Locking
+
+### Files Added / Modified
+- `apps/api/app/integrations/gmail/client.py` (`GmailHistoryMessage` carrying message labels in `GmailHistoryPage`, RFC 7231 HTTP-date + numeric `Retry-After` parsing)
+- `apps/api/app/integrations/gmail/scan.py` (`_collect_history_candidate_ids` via `users.history.list`, HTTP `404` expired-cursor fallback to full query scan, cursor safety discipline holding `history_id` when transient failures or `--limit` truncation occur or when filtered `--query`/`--since` runs, `retryable` vs permanent failure separation, `resumable_pending` reporting)
+- `apps/api/sentinel_cli/commands/gmail_cmd.py` (added `sync_mode`, `history_fallback_reason`, `cursor_advanced`, `resumable_pending`, `transient_failed`, and `retryable` fields in CLI/JSON outputs plus resume/fallback notices)
+- `apps/api/app/tests/fakes/gmail_fake.py` (`labelId` & `nextPageToken` pagination in `_handle_history`, `per_message_errors` fault injection)
+- `apps/api/app/tests/test_gmail_cli_resilience.py` (incremental history sync, filter cursor isolation, limit truncation + resume, `404` fallback, HTTP-date/numeric `Retry-After` & `429` exhaustion resume, mid-scan interruption resume, concurrent `flock` lock conflict, `invalid_grant` mid-scan abort)
+
+### Reliability & Correctness Bugs Caught & Fixed in Stage 3
+1. **Fixed — Premature `history_id` cursor write before scanning finished**: Previously `scan.py` stored `profile.history_id` onto `gmail_accounts.history_id` immediately upon `get_profile()`, which caused a dry-run, filtered query scan, or mid-batch failure/interruption to lose the baseline cursor for unanalyzed messages. Cursor updates now occur ONLY post-batch on clean completion of unfiltered scans (`transient_failed_count == 0 and not truncated_by_limit`).
+2. **Fixed — Preserving cursor across partial failures and `--limit` caps**: Rate-limit exhaustion (`GmailRateLimitError`), network timeouts, or `--limit` truncation now set `resumable_pending=True` and hold `history_id` unchanged so rerunning resumes cleanly via DB deduplication without missing messages.
+
+

@@ -88,6 +88,9 @@ class FakeGmailState:
     auto_approve_auth: bool = True
     max_page_size: int = 100
     queued_api_errors: List[Tuple[int, Dict[str, Any], Dict[str, str]]] = field(default_factory=list)
+    per_message_errors: Dict[str, List[Tuple[int, Dict[str, Any], Dict[str, str]]]] = field(
+        default_factory=dict
+    )
 
     # Storage & counters
     messages: Dict[str, FakeGmailMessage] = field(default_factory=dict)
@@ -98,6 +101,7 @@ class FakeGmailState:
     revoked_tokens: List[str] = field(default_factory=list)
     requests_log: List[Dict[str, Any]] = field(default_factory=list)
     listed_queries: List[Dict[str, Any]] = field(default_factory=list)
+    listed_history_queries: List[Dict[str, Any]] = field(default_factory=list)
     minimal_get_ids: List[str] = field(default_factory=list)
     raw_get_ids: List[str] = field(default_factory=list)
     token_exchange_count: int = 0
@@ -535,6 +539,16 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
             return
 
         fmt = (query.get("format") or ["full"])[0]
+        per_msg_err: Optional[Tuple[int, Dict[str, Any], Dict[str, str]]] = None
+        with self.state.lock:
+            msg_q = self.state.per_message_errors.get(msg_id)
+            if msg_q:
+                per_msg_err = msg_q.pop(0)
+        if per_msg_err:
+            status, payload, hdrs = per_msg_err
+            self._send_json(status, payload, headers=hdrs)
+            return
+
         with self.state.lock:
             msg = self.state.messages.get(msg_id)
             if fmt == "minimal":
@@ -579,24 +593,58 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": {"code": 400, "message": "Invalid startHistoryId"}})
             return
 
+        label_filter = (query.get("labelId") or [None])[0]
+        try:
+            max_results = max(1, int((query.get("maxResults") or ["100"])[0]))
+        except ValueError:
+            self._send_json(400, {"error": {"code": 400, "message": "Invalid maxResults"}})
+            return
+        try:
+            offset = max(0, int((query.get("pageToken") or ["0"])[0]))
+        except ValueError:
+            self._send_json(400, {"error": {"code": 400, "message": "Invalid pageToken"}})
+            return
+
         with self.state.lock:
+            self.state.listed_history_queries.append(
+                {
+                    "startHistoryId": start_raw,
+                    "labelId": label_filter,
+                    "maxResults": max_results,
+                    "pageToken": str(offset),
+                }
+            )
             if start_hid < self.state.oldest_valid_history_id:
                 self._send_json(404, {"error": {"code": 404, "message": "History ID is too old"}})
                 return
-            events = [e for e in self.state.history_events if e.history_id > start_hid]
+            events = sorted(
+                [e for e in self.state.history_events if e.history_id > start_hid],
+                key=lambda item: item.history_id,
+            )
             current_hid = self.state.current_history_id
 
-        history_records = []
-        for ev in sorted(events, key=lambda item: item.history_id):
-            history_records.append(
-                {
-                    "id": str(ev.history_id),
-                    "messagesAdded": [
-                        {"message": {"id": mid, "labelIds": ["INBOX"]}} for mid in ev.added_message_ids
-                    ],
-                }
-            )
-        self._send_json(200, {"history": history_records, "historyId": current_hid})
+            history_records: List[Dict[str, Any]] = []
+            for ev in events:
+                added_items = []
+                for mid in ev.added_message_ids:
+                    msg = self.state.messages.get(mid)
+                    lbls = list(msg.label_ids) if msg is not None else ["INBOX"]
+                    tid = msg.thread_id if msg is not None else None
+                    if label_filter and label_filter not in lbls:
+                        continue
+                    added_items.append({"message": {"id": mid, "threadId": tid, "labelIds": lbls}})
+                if added_items:
+                    history_records.append({"id": str(ev.history_id), "messagesAdded": added_items})
+
+            effective_page_size = min(max_results, max(1, int(self.state.max_page_size)))
+            page = history_records[offset : offset + effective_page_size]
+            next_offset = offset + len(page)
+            has_more = next_offset < len(history_records)
+
+        resp: Dict[str, Any] = {"history": page, "historyId": current_hid}
+        if has_more:
+            resp["nextPageToken"] = str(next_offset)
+        self._send_json(200, resp)
 
 
 class FakeGmailServer:

@@ -445,6 +445,7 @@ def test_scan_matches_analyze_verdict_and_score_parity(
             "analyzed": 3,
             "skipped_duplicate": 0,
             "failed": 0,
+            "transient_failed": 0,
         }
         assert len(fake.state.listed_queries) >= 2  # Verified nextPageToken pagination
         for item in scan_data["items"]:
@@ -548,9 +549,9 @@ def test_dry_run_dedup_force_spam_limit_and_partial_failures(
             assert out1["counts"]["failed"] == 2  # m-huge + m-bad
             assert "m-huge" not in fake.state.raw_get_ids
 
-            # 3. Rescan without --force deduplicates m-ok without refetching format=raw!
+            # 3. Query-mode rescan without --force deduplicates m-ok without refetching format=raw!
             fake.state.raw_get_ids.clear()
-            rc_scan2 = cli_main(["gmail", "scan", "--json"])
+            rc_scan2 = cli_main(["gmail", "scan", "--no-incremental", "--json"])
             assert rc_scan2 == 0
             out2 = json.loads(capsys.readouterr().out)
             assert out2["counts"]["skipped_duplicate"] == 1
@@ -582,7 +583,7 @@ def test_dry_run_dedup_force_spam_limit_and_partial_failures(
                 )
 
             # 6. Rich table output escapes hostile ESC/Rich markup & defangs IP URLs cleanly
-            rc_table = cli_main(["gmail", "scan", "--only-threats"])
+            rc_table = cli_main(["gmail", "scan", "--no-incremental", "--only-threats"])
             assert rc_table == 0
             table_out = capsys.readouterr().out
             assert "\x1b" not in table_out
