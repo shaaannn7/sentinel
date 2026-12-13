@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from rich.console import Console
+from rich.markup import escape as rich_escape
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
@@ -18,8 +19,8 @@ from sentinel_cli.ui.components.signal_bars import render_signal_bars
 from sentinel_cli.ui.components.timeline import render_delivery_summary, render_delivery_timeline
 from sentinel_cli.ui.components.verdict_card import render_verdict_row
 from sentinel_cli.ui.glyphs import GlyphSet, get_glyphs
-from sentinel_cli.ui.layout import effective_width, maybe_page, truncate_text
-from sentinel_cli.ui.safe import safe_html, safe_str
+from sentinel_cli.ui.layout import effective_width, maybe_page, safe_truncated_markup, truncate_text
+from sentinel_cli.ui.safe import safe_html, safe_markup, safe_str
 from sentinel_cli.ui.theme import ThemePalette
 
 
@@ -255,15 +256,15 @@ def render_investigation_report(
         hdr.append(f"   analyzed in {elapsed_seconds:.2f} s", style=theme.get("text.muted"))
     console.print(hdr)
 
-    subj = safe_str(getattr(inv, "subject", None) or "(no subject)", defang=defang)
-    sender = safe_str(getattr(inv, "sender", None) or "(unknown)", defang=defang)
+    raw_subj = getattr(inv, "subject", None) or "(no subject)"
+    raw_sender = getattr(inv, "sender", None) or "(unknown)"
     if w < 80:
-        console.print(f" [{theme.get('text.muted')}]From:[/] {truncate_text(sender, w - 8)}")
-        console.print(f" [{theme.get('text.muted')}]Subj:[/] {truncate_text(subj, w - 8)}")
+        console.print(f" [{theme.get('text.muted')}]From:[/] {safe_truncated_markup(raw_sender, w - 8, defang=defang)}")
+        console.print(f" [{theme.get('text.muted')}]Subj:[/] {safe_truncated_markup(raw_subj, w - 8, defang=defang)}")
     else:
-        console.print(
-            f" [{theme.get('text.muted')}]{truncate_text(sender, 36)} {g.chevron} {truncate_text(subj, max(20, w - 42))}[/]"
-        )
+        snd_safe = safe_truncated_markup(raw_sender, 36, defang=defang)
+        subj_safe = safe_truncated_markup(raw_subj, max(20, w - 42), defang=defang)
+        console.print(f" [{theme.get('text.muted')}]{snd_safe} {g.chevron} {subj_safe}[/]")
     console.print()
 
     # Headline verdict + animated/static gauge
@@ -299,8 +300,13 @@ def render_investigation_report(
             )
             pts = int(getattr(f, "points", 0) or 0)
             pts_str = f"  +{pts}" if pts > 0 else ""
-            title = truncate_text(safe_str(getattr(f, "title", ""), defang=defang), max(24, w - 16))
-            console.print(f"   [{f_style}]{sym}[/] {title:<{max(24, min(52, w - 16))}} [{theme.get('text.muted')}]{pts_str}[/]")
+            col_w = max(24, min(52, w - 16))
+            title_plain = truncate_text(safe_str(getattr(f, "title", ""), defang=defang), max(24, w - 16))
+            why_line = Text("   ")
+            why_line.append(sym, style=f_style)
+            why_line.append(f" {title_plain:<{col_w}} ")
+            why_line.append(pts_str, style=theme.get("text.muted"))
+            console.print(why_line)
         if not full and len(findings) > 3:
             console.print(f"   [{theme.get('text.muted')}]+{len(findings) - 3} more, see --full[/]")
 
@@ -332,7 +338,7 @@ def render_investigation_report(
     atts = _inv_attachments(inv)
     if atts:
         att0 = atts[0]
-        att_name = safe_str(getattr(att0, "filename", "attachment"), defang=False)
+        att_name = safe_markup(getattr(att0, "filename", "attachment"), defang=False)
         att_flag = "suspicious" if getattr(att0, "is_suspicious", False) else "safe"
         att_extra = f" (+{len(atts) - 1} more)" if len(atts) > 1 else ""
         att_style = theme.get("error") if getattr(att0, "is_suspicious", False) else theme.get("text.secondary")
@@ -341,7 +347,7 @@ def render_investigation_report(
     # Compact indicators line
     inds = list(getattr(inv, "indicators", None) or [])
     if inds:
-        first_ind = truncate_text(safe_str(getattr(inds[0], "normalized_value", ""), defang=defang), max(20, w - 30))
+        first_ind = safe_truncated_markup(getattr(inds[0], "normalized_value", ""), max(20, w - 30), defang=defang)
         more_ind = f"  {g.bullet}  +{len(inds) - 1} more" if len(inds) > 1 else ""
         console.print(f" [{theme.get('text.muted')}]Indicators ({len(inds)})   [/]{first_ind}{more_ind}")
 
@@ -361,11 +367,16 @@ def render_investigation_report(
             f_tbl.add_column("Pts", width=5, justify="right", no_wrap=True)
             f_tbl.add_column("Finding", max_width=max(28, w - 20))
             for f in findings:
-                sev = safe_str(getattr(f, "severity", "info"), defang=False).upper()
+                sev_raw = safe_str(getattr(f, "severity", "info"), defang=False).upper()
+                sev = rich_escape(sev_raw)
                 pts = int(getattr(f, "points", 0) or 0)
-                desc = safe_str(getattr(f, "description", ""), defang=defang)
-                title = safe_str(getattr(f, "title", ""), defang=defang)
-                sev_style = theme.get("error") if sev in ("CRITICAL", "HIGH") else (theme.get("warn") if sev == "MEDIUM" else theme.get("text.secondary"))
+                desc = safe_markup(getattr(f, "description", ""), defang=defang)
+                title = safe_markup(getattr(f, "title", ""), defang=defang)
+                sev_style = (
+                    theme.get("error")
+                    if sev_raw in ("CRITICAL", "HIGH")
+                    else (theme.get("warn") if sev_raw == "MEDIUM" else theme.get("text.secondary"))
+                )
                 f_tbl.add_row(f"[{sev_style}]{sev}[/]", f"+{pts}", f"{title}: {desc}")
             console.print(f_tbl)
 
@@ -378,15 +389,20 @@ def render_investigation_report(
             ind_table.add_column("Rep", width=5, justify="right", no_wrap=True)
             ind_table.add_column("Value", style=theme.get("text.primary"), max_width=max(24, w - 30))
             for ind in inds[:30]:
-                tv = safe_str(getattr(ind, "threat_verdict", "unknown"), defang=False).lower()
+                tv_raw = safe_str(getattr(ind, "threat_verdict", "unknown"), defang=False).lower()
+                tv = rich_escape(tv_raw)
                 rep = getattr(ind, "reputation_score", 0.0) or 0.0
                 rep_str = f"{rep * 100:.0f}%" if rep else "-"
-                tv_style = theme.get("error") if tv == "malicious" else (theme.get("warn") if tv == "suspicious" else theme.get("ok") if tv == "benign" else theme.get("text.muted"))
+                tv_style = (
+                    theme.get("error")
+                    if tv_raw == "malicious"
+                    else (theme.get("warn") if tv_raw == "suspicious" else theme.get("ok") if tv_raw == "benign" else theme.get("text.muted"))
+                )
                 ind_table.add_row(
-                    safe_str(_ind_type(ind), defang=False),
+                    safe_markup(_ind_type(ind), defang=False),
                     f"[{tv_style}]{tv}[/]",
                     rep_str,
-                    safe_str(getattr(ind, "normalized_value", ""), defang=defang),
+                    safe_markup(getattr(ind, "normalized_value", ""), defang=defang),
                 )
             console.print(ind_table)
 
@@ -405,12 +421,13 @@ def render_investigation_report(
             att_tbl.add_column("SHA-256", style=theme.get("text.muted"), width=18, no_wrap=True)
             for att in atts:
                 susp = bool(getattr(att, "is_suspicious", False))
-                sha = safe_str(getattr(att, "sha256", ""), defang=False)
+                sha_raw = safe_str(getattr(att, "sha256", ""), defang=False)
+                sha = rich_escape((sha_raw[:16] + "..") if len(sha_raw) > 16 else sha_raw)
                 att_tbl.add_row(
-                    safe_str(getattr(att, "filename", "attachment"), defang=False),
+                    safe_markup(getattr(att, "filename", "attachment"), defang=False),
                     _format_bytes(getattr(att, "size", 0)),
                     f"[{theme.get('error')}]SUSPICIOUS[/]" if susp else f"[{theme.get('ok')}]SAFE[/]",
-                    (sha[:16] + "..") if len(sha) > 16 else sha,
+                    sha,
                 )
             console.print(att_tbl)
 
@@ -419,19 +436,21 @@ def render_investigation_report(
             console.print()
             console.print(f" [bold {theme.get('text.primary')}]AI Advisory Enrichment ({len(audits)})[/]")
             for audit in audits:
-                agent = safe_str(getattr(audit, "agent", "agent"), defang=False)
-                model = safe_str(getattr(audit, "model", "unknown"), defang=False)
-                val_st = safe_str(getattr(audit, "validation_status", "unknown"), defang=False)
-                mock_tag = " [mock]" if "mock" in model.lower() else ""
+                agent = safe_markup(getattr(audit, "agent", "agent"), defang=False)
+                model_raw = safe_str(getattr(audit, "model", "unknown"), defang=False)
+                model = rich_escape(model_raw)
+                val_st = safe_markup(getattr(audit, "validation_status", "unknown"), defang=False)
+                mock_tag = " [mock]" if "mock" in model_raw.lower() else ""
                 console.print(
                     f"   {g.bullet} [{theme.get('accent')}]{agent}[/] "
                     f"[{theme.get('text.muted')}]({model}{mock_tag} {g.bullet} {val_st})[/]"
                 )
     else:
+        disp_id_markup = rich_escape(disp_id)
         console.print()
         console.print(
-            f" [{theme.get('text.muted')}]{g.pointer} sentinel view {disp_id} --full"
-            f"    {g.pointer} sentinel explain --inv {disp_id}[/]"
+            f" [{theme.get('text.muted')}]{g.pointer} sentinel view {disp_id_markup} --full"
+            f"    {g.pointer} sentinel explain --inv {disp_id_markup}[/]"
         )
 
     if console.record and not no_pager:

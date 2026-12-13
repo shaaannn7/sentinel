@@ -6,9 +6,10 @@ import os
 import shlex
 import subprocess
 import sys
-from typing import Iterable, Tuple
+from typing import Any, Iterable, Tuple
 
 from rich.console import Console
+from rich.markup import escape as rich_escape
 from rich.table import Table
 from rich.text import Text
 
@@ -30,6 +31,18 @@ def truncate_text(value: str, max_len: int, *, ellipsis: str = "...") -> str:
     if max_len <= len(ellipsis):
         return value[:max_len]
     return value[: max_len - len(ellipsis)] + ellipsis
+
+
+def safe_truncated_markup(
+    value: Any,
+    max_len: int,
+    *,
+    defang: bool = True,
+    ellipsis: str = "...",
+) -> str:
+    """Sanitize, optionally defang, truncate on display chars, then Rich-escape."""
+    cleaned = safe_str(value, defang=defang)
+    return rich_escape(truncate_text(cleaned, max_len, ellipsis=ellipsis))
 
 
 def build_kv_table(

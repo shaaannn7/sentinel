@@ -12,8 +12,8 @@ from rich.table import Table
 
 from sentinel_cli.ui.components.verdict_card import render_verdict_row
 from sentinel_cli.ui.glyphs import get_glyphs
-from sentinel_cli.ui.layout import effective_width, truncate_text
-from sentinel_cli.ui.safe import safe_str
+from sentinel_cli.ui.layout import effective_width, safe_truncated_markup
+from sentinel_cli.ui.safe import safe_markup, safe_str
 from sentinel_cli.ui.theme import ThemePalette
 
 
@@ -41,7 +41,7 @@ def run_explain(
     if file_path:
         eml = Path(file_path).expanduser().resolve()
         if not eml.is_file():
-            err_console.print(f"[{theme.get('error')}]{g.cross} File not found: {eml}[/]")
+            err_console.print(f"[{theme.get('error')}]{g.cross} File not found: {safe_markup(eml, defang=False)}[/]")
             return 1
         parsed = parse_email(eml.read_bytes(), max_mime_depth=settings.MAX_MIME_DEPTH)
         resolved_inv_id = None
@@ -56,13 +56,16 @@ def run_explain(
             )
             if not inv or not inv.artifacts or not inv.artifacts[0].file_path:
                 err_console.print(
-                    f"[{theme.get('error')}]{g.cross} Artifact file not found for investigation '{inv_id}'. "
-                    "Analyze with --file or ensure STORE_RAW_EMAIL is enabled.[/]"
+                    f"[{theme.get('error')}]{g.cross} Artifact file not found for investigation "
+                    f"'{safe_markup(inv_id, defang=False)}'. Analyze with --file or ensure STORE_RAW_EMAIL is enabled.[/]"
                 )
                 return 1
             art_path = Path(inv.artifacts[0].file_path).resolve()
             if not art_path.is_file():
-                err_console.print(f"[{theme.get('error')}]{g.cross} Stored raw email file missing at {art_path}[/]")
+                err_console.print(
+                    f"[{theme.get('error')}]{g.cross} Stored raw email file missing at "
+                    f"{safe_markup(art_path, defang=False)}[/]"
+                )
                 return 1
             parsed = parse_email(art_path.read_bytes(), max_mime_depth=settings.MAX_MIME_DEPTH)
             resolved_inv_id = inv.id
@@ -77,7 +80,7 @@ def run_explain(
         report = explain(parsed, investigation_id=resolved_inv_id, top_n=top)
     except ModuleNotFoundError as exc:
         err_console.print(
-            f"[{theme.get('error')}]{g.cross} Missing dependency for explainer: {exc}[/]\n"
+            f"[{theme.get('error')}]{g.cross} Missing dependency for explainer: {safe_markup(exc, defang=False)}[/]\n"
             f"[{theme.get('text.secondary')}]Why: Feature attribution requires the ML model package.[/]\n"
             f"[{theme.get('text.muted')}]Next: Install requirements.lock in a virtualenv and re-run 'sentinel explain'.[/]"
         )
@@ -122,8 +125,9 @@ def run_explain(
             glyphs=g,
         )
     )
-    console.print(f" [{theme.get('text.muted')}]ML Model:[/] {safe_str(report.ml_label, defang=False)} ({report.ml_confidence:.0%})")
-    console.print(f" [{theme.get('text.secondary')}]{safe_str(report.narrative, defang=defang)}[/]\n")
+    ml_lbl = safe_markup(report.ml_label, defang=False)
+    console.print(f" [{theme.get('text.muted')}]ML Model:[/] {ml_lbl} ({report.ml_confidence:.0%})")
+    console.print(f" [{theme.get('text.secondary')}]{safe_markup(report.narrative, defang=defang)}[/]\n")
 
     feat_tbl = Table(box=None, show_header=True, header_style=f"bold {theme.get('text.muted')}", padding=(0, 1))
     feat_tbl.add_column("#", width=3, justify="right")
@@ -138,11 +142,11 @@ def run_explain(
         d_style = theme.get("error") if f.direction == "increases_risk" else (theme.get("ok") if f.direction == "decreases_risk" else theme.get("text.muted"))
         feat_tbl.add_row(
             str(i),
-            truncate_text(safe_str(f.name, defang=False), 26),
+            safe_truncated_markup(f.name, 26, defang=False),
             f"{f.value:.2f}",
             f"{f.importance:.4f}",
             f"[{d_style}]{d_sym}[/]",
-            truncate_text(safe_str(f.description, defang=defang), max(16, w - 58)),
+            safe_truncated_markup(f.description, max(16, w - 58), defang=defang),
         )
     console.print(feat_tbl)
     return 0

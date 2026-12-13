@@ -463,3 +463,105 @@ def test_cli_subprocess_fixtures_nocolor_json_and_pty_teardown(tmp_path: Path) -
             assert bool(attrs_after[3] & termios.ECHO) == bool(attrs_before[3] & termios.ECHO)
         finally:
             os.close(master_fd)
+
+
+def test_report_preserves_literal_rich_tags_without_markup_injection() -> None:
+    inv = _sample_investigation(
+        inv_id="INV-[red]1[/]",
+        subject="Verify [bold red]FAKE[/] [link=https://evil.example]click[/link] [/",
+        sender="spoof[/][black on white]@bad.example",
+        n_findings=2,
+    )
+    inv.findings = [
+        SimpleNamespace(
+            title="[bold red]Spoofed[/] [/",
+            severity="high[/]",
+            category="AUTHENTICATION",
+            description="Payload [/][red]https://evil.example/a[/red] [/",
+            points=30,
+        ),
+    ]
+    inv.indicators = [
+        SimpleNamespace(
+            type="URL[/]",
+            normalized_value="https://evil.example/[red]p[/red]",
+            threat_verdict="malicious[/]",
+            reputation_score=0.95,
+        ),
+    ]
+    inv.artifacts[0].attachments[0].filename = "doc[red].pdf[/].exe"
+    inv.ai_audits = [
+        SimpleNamespace(
+            agent="triage[/]",
+            model="[yellow]mock[/]",
+            validation_status="ok[/]",
+            output={},
+        ),
+    ]
+
+    for width, full in ((70, False), (100, False), (100, True)):
+        c = Console(record=True, width=width, color_system="truecolor")
+        render_investigation_report(
+            inv,
+            c,
+            theme=get_theme("default"),
+            glyphs=ASCII_GLYPHS,
+            full=full,
+            no_pager=True,
+        )
+        out = c.export_text()
+        assert "[bold red]" in out
+        assert "[black on white]" in out
+        assert "doc[red].pdf[/].exe" in out
+        if full:
+            assert "[red]p[/red]" in out
+            assert "[yellow]mock[/]" in out
+
+
+def test_explain_escapes_rich_tags_in_errors_narrative_and_features(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sentinel_cli.commands.explain_cmd import run_explain
+
+    eml = tmp_path / "sample.eml"
+    eml.write_bytes(b"From: a@example.com\nTo: b@example.com\nSubject: Hi\n\nBody\n")
+
+    fake_report = SimpleNamespace(
+        verdict="MALICIOUS",
+        risk_score=91.0,
+        confidence=0.92,
+        ml_label="phishing[/][red]",
+        ml_confidence=0.94,
+        narrative="Trigger [bold red]fake[/] https://evil.example [/",
+        top_features=[
+            SimpleNamespace(
+                name="hdr_[red]x[/]",
+                value=1.0,
+                importance=0.42,
+                direction="increases_risk",
+                description="Matched [/][on white]rule[/] https://evil.example",
+            )
+        ],
+        raw_proba={},
+    )
+    monkeypatch.setattr("app.brain.explainer.explain", lambda *a, **kw: fake_report)
+
+    c = Console(record=True, width=100, color_system="truecolor")
+    err_c = Console(record=True, width=100, stderr=True, color_system="truecolor")
+    rc = run_explain(c, err_c, theme=get_theme("default"), file_path=str(eml))
+    assert rc == 0
+    out = c.export_text()
+    assert "[bold red]fake[/]" in out
+    assert "phishing[/][red]" in out
+    assert "hdr_[red]x[/]" in out
+    assert "[/][on white]rule[/]" in out
+
+    missing_rc = run_explain(
+        c,
+        err_c,
+        theme=get_theme("default"),
+        file_path=str(tmp_path / "missing[red].eml"),
+    )
+    assert missing_rc == 1
+    assert "missing[red].eml" in err_c.export_text()
