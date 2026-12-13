@@ -30,7 +30,7 @@ secretGroup = 1
 tags = ["secret", "google", "oauth", "refresh-token"]
 
 [allowlist]
-description = "Allow synthetic placeholder test strings in Gmail CLI test fixtures and docs"
+description = "Allow synthetic placeholder test strings in test fixtures and docs"
 regexes = [
   '''ya29\.CANARY_[A-Z0-9_]+''',
   '''1//CANARY_[A-Z0-9_]+''',
@@ -41,6 +41,10 @@ regexes = [
   '''1//fallback-secret-9999''',
   '''"client_secret": "file-csecret"''',
   '''test-gmail-client-secret''',
+  '''jira-secret-1234''',
+  '''sk-test-valid-key-2026''',
+  '''valid-jwt-secret-key-at-least-32-chars''',
+  '''analyst-secret-key-2026''',
 ]
 paths = [
   '''docs/integrations/gmail\.md''',
