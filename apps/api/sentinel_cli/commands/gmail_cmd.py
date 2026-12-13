@@ -7,6 +7,7 @@ import sys
 from typing import Iterable, Optional
 
 from rich.console import Console
+from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -46,6 +47,33 @@ from sentinel_cli.ui.glyphs import get_glyphs
 from sentinel_cli.ui.layout import truncate_text
 from sentinel_cli.ui.safe import safe_markup, safe_str
 from sentinel_cli.ui.theme import ThemePalette
+
+
+def _format_untrusted_markup(
+    value: Optional[str],
+    *,
+    max_len: Optional[int] = None,
+    defang: bool = True,
+) -> str:
+    """Strip control sequences and defang BEFORE truncating, then Rich-escape last."""
+    cleaned = safe_str(value or "", defang=defang)
+    if max_len is not None:
+        cleaned = truncate_text(cleaned, max_len)
+    return rich_escape(cleaned)
+
+
+def _rank_scan_item(item) -> tuple[int, float]:
+    """Order findings highest-severity first (malicious -> suspicious -> benign)."""
+    v = (item.verdict or "unknown").strip().lower()
+    if v in ("malicious", "phishing"):
+        tier = 0
+    elif v == "suspicious":
+        tier = 1
+    elif v == "benign":
+        tier = 2
+    else:
+        tier = 3
+    return (tier, -float(item.risk_score or 0.0))
 
 
 def _print_consent_notice(err_console: Console, *, theme: ThemePalette) -> None:
@@ -327,11 +355,17 @@ def run_gmail_scan(
     db = SessionLocal()
     try:
         ensure_default_organization(db)
+        _stage_names = {
+            "metadata": "Checking message metadata",
+            "fetch": "Fetching raw RFC 822 messages",
+            "analyze": "Analyzing messages locally",
+        }
         last_stage: dict[str, str] = {"label": ""}
 
         def _on_progress(stage: str, current: int, total: int) -> None:
             if output_mode == "table" and not quiet and (current == total or current == 1 or current % 5 == 0):
-                msg = f"{stage}: {current}/{total}"
+                label = _stage_names.get(stage, stage)
+                msg = f"{label}: {current}/{total}"
                 if msg != last_stage["label"]:
                     last_stage["label"] = msg
                     err_console.print(f" [{theme.get('text.muted')}]{msg}[/]")
@@ -451,9 +485,13 @@ def run_gmail_scan(
 
     if report.third_party_ai_sent or report.third_party_ti_provider.lower() != "mock":
         console.print(
-            f" [{theme.get('warn')}]{g.bang} External enrichment active "
+            f" [{theme.get('warn')}]{g.bang} External enrichment active: extracted evidence/indicators sent "
             f"(TI={safe_markup(report.third_party_ti_provider, defang=False)}, "
             f"AI_sent={report.third_party_ai_sent}).[/]"
+        )
+    elif options.run_ai:
+        console.print(
+            f" [{theme.get('text.muted')}]AI enrichment ran with mock provider; no message data left this machine.[/]"
         )
 
     if not report.dry_run:
@@ -464,7 +502,8 @@ def run_gmail_scan(
         )
 
     if not displayed_items:
-        console.print(f" [{theme.get('text.muted')}]No matching messages to display.[/]")
+        empty_msg = "No threats detected in scanned messages." if only_threats else "No matching messages to display."
+        console.print(f" [{theme.get('text.muted')}]{empty_msg}[/]")
     elif report.dry_run:
         tbl = Table(box=None, padding=(0, 2))
         tbl.add_column("Message ID", style=theme.get("text.muted"), no_wrap=True)
@@ -474,33 +513,55 @@ def run_gmail_scan(
         tbl.add_column("Snippet")
         for item in displayed_items:
             tbl.add_row(
-                safe_markup(item.message_id, defang=False),
+                _format_untrusted_markup(item.message_id, defang=False),
                 item.status.replace("dry_run_", ""),
                 str(item.size_bytes or 0),
-                safe_markup(",".join(item.label_ids), defang=False),
-                safe_markup(truncate_text(item.snippet, 60), defang=defang),
+                _format_untrusted_markup(",".join(item.label_ids), defang=False),
+                _format_untrusted_markup(item.snippet, max_len=60, defang=defang),
             )
         console.print(tbl)
     else:
-        for item in displayed_items:
-            if item.status == "failed":
+        finding_items = sorted(
+            [item for item in displayed_items if item.status != "failed"],
+            key=_rank_scan_item,
+        )
+        failed_items = [item for item in displayed_items if item.status == "failed"]
+
+        if finding_items:
+            heading = "Threat findings" if only_threats else "Findings"
+            console.print(f" [bold {theme.get('text.primary')}]{heading}[/]")
+            for item in finding_items:
+                sym, label, style = verdict_symbol_and_style(item.verdict or "unknown", theme=theme, glyphs=g)
+                score_val = f"{item.risk_score or 0.0:3.0f}"
+                subj_safe = _format_untrusted_markup(item.subject or "(no subject)", max_len=84, defang=defang)
+                sndr_safe = _format_untrusted_markup(item.sender or "(unknown)", max_len=42, defang=defang)
+                dup_note = " [dim](cached)[/]" if item.status == "skipped_duplicate" else ""
                 console.print(
-                    f" [{theme.get('error')}]{g.cross} {safe_markup(item.message_id, defang=False)}[/]  "
-                    f"{safe_markup(item.error or 'Unknown error', defang=False)}"
+                    f"   [{style}]{sym} {score_val} {label:<10}[/]  {subj_safe}   "
+                    f"[{theme.get('text.muted')}]{sndr_safe} ({item.external_id})[/]{dup_note}"
                 )
-                continue
-            sym, label, style = verdict_symbol_and_style(item.verdict or "unknown", theme=theme, glyphs=g)
-            score_val = f"{item.risk_score or 0.0:3.0f}"
-            subj_safe = safe_markup(truncate_text(item.subject or "(no subject)", 84), defang=defang)
-            sndr_safe = safe_markup(truncate_text(item.sender or "(unknown)", 36), defang=defang)
-            dup_note = " [dim](cached)[/]" if item.status == "skipped_duplicate" else ""
+                if item.top_findings:
+                    reasons = " · ".join(
+                        _format_untrusted_markup(t, defang=defang) for t in item.top_findings[:4]
+                    )
+                    console.print(f"         [{theme.get('text.muted')}]{reasons}[/]")
+
+        if failed_items:
+            console.print(f"\n [bold {theme.get('error')}]Failed items ({len(failed_items)})[/]")
+            for item in failed_items:
+                tag = "retryable" if item.retryable else "skipped"
+                err_safe = _format_untrusted_markup(item.error or "Unknown error", max_len=110, defang=False)
+                console.print(
+                    f"   [{theme.get('error')}]{g.cross} {_format_untrusted_markup(item.message_id, defang=False)} "
+                    f"({tag})[/]  {err_safe}"
+                )
+
+        if finding_items and finding_items[0].external_id:
+            top_ext = safe_markup(finding_items[0].external_id, defang=False)
             console.print(
-                f" [{style}]{sym} {score_val} {label:<10}[/]  {subj_safe}   "
-                f"[{theme.get('text.muted')}]{sndr_safe} ({item.external_id})[/]{dup_note}"
+                f"\n [{theme.get('text.muted')}]{g.pointer} sentinel view {top_ext}    "
+                f"{g.pointer} sentinel gmail scan --only-threats --json[/]"
             )
-            if item.top_findings:
-                reasons = " · ".join(safe_markup(t, defang=defang) for t in item.top_findings[:3])
-                console.print(f"      [{theme.get('text.muted')}]{reasons}[/]")
 
     return _highest_scan_exit_code(report) if exit_code_mode else 0
 
