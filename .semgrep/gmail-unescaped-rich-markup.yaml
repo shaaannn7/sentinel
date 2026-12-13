@@ -1,0 +1,26 @@
+rules:
+  - id: sentinel-gmail-unescaped-rich-markup
+    languages: [python]
+    severity: WARNING
+    message: >
+      Untrusted Gmail field or exception passed into Rich console/table output
+      without safe_markup() or _format_untrusted_markup() escaping.
+    metadata:
+      category: security
+      cwe: "CWE-150: Improper Neutralization of Escape, Meta, or Control Sequences"
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $OUT.print(..., $UNTRUSTED, ...)
+                  - pattern: '$OUT.print(..., f"...{$UNTRUSTED}...", ...)'
+              - metavariable-regex:
+                  metavariable: $OUT
+                  regex: ^(console|err_console)$
+          - pattern: $TBL.add_row(..., $UNTRUSTED, ...)
+          - pattern: '$TBL.add_row(..., f"...{$UNTRUSTED}...", ...)'
+      - metavariable-regex:
+          metavariable: $UNTRUSTED
+          regex: ^(item\.(subject|sender|snippet|external_id|error|message_id)|summary\.(email|granted_scope)|creds\.email|revoke_warning|live_error|exc|history_id|db_stats\.history_id)$
+      - pattern-not-inside: safe_markup(...)
+      - pattern-not-inside: _format_untrusted_markup(...)

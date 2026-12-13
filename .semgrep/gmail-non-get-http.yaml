@@ -1,0 +1,30 @@
+rules:
+  - id: sentinel-gmail-non-get-http
+    languages: [python]
+    severity: ERROR
+    message: >
+      Write or mutating HTTP methods (POST/PUT/PATCH/DELETE) are forbidden in
+      read-only Gmail integration modules outside explicit OAuth token/revoke
+      endpoints.
+    metadata:
+      category: security
+      cwe: "CWE-284: Improper Access Control"
+    patterns:
+      - pattern-either:
+          - pattern: $CLIENT.put(...)
+          - pattern: $CLIENT.patch(...)
+          - pattern: $CLIENT.delete(...)
+          - pattern: $CLIENT.request("POST", ...)
+          - pattern: $CLIENT.request("PUT", ...)
+          - pattern: $CLIENT.request("PATCH", ...)
+          - pattern: $CLIENT.request("DELETE", ...)
+          - pattern: httpx.post(...)
+          - pattern: httpx.put(...)
+          - pattern: httpx.patch(...)
+          - pattern: httpx.delete(...)
+          - patterns:
+              - pattern: $CLIENT.post(...)
+              - pattern-not: 'client.post(token_url, data=form)'
+              - pattern-not: 'client.post(revoke_url, data={"token": token})'
+      - pattern-not: db.delete(...)
+      - pattern-not: store.delete(...)

@@ -1,0 +1,50 @@
+ INV-SNAP0001 ● phishing-like.eml ● 2.1 KB   analyzed in 0.42 s
+ notice@paypa1-example.test › Urgent verification hxxps://evil[.]test/login
+
+ ▲ MALICIOUS   87/100  ███████████████████▏░░   confidence: high (88%)
+
+ Why
+   ✗ Finding #1: SPF/DKIM/DMARC anomaly                     +30
+   ! Finding #2: SPF/DKIM/DMARC anomaly                     +25
+   ! Finding #3: SPF/DKIM/DMARC anomaly                     +20
+   ● Finding #4: SPF/DKIM/DMARC anomaly                     +15
+   ● Finding #5: SPF/DKIM/DMARC anomaly                     +10
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         mx1.corp.example → inbox.corp.example  2 hops ● 4.0 s
+ Attachments      invoice.pdf.exe (suspicious)
+ Indicators (1)   hxxps://203[.]0[.]113[.]9/login
+
+ Score Breakdown
+ AUTHENTICATION        30 pts  ████████████████████████████████ 
+ DOMAIN                25 pts  ███████████████████████████░░░░░ 
+ CONTENT               12 pts  █████████████░░░░░░░░░░░░░░░░░░░ 
+
+ All Findings (5)
+ Sev          Pts  Finding                                                                          
+ HIGH         +30  Finding #1: SPF/DKIM/DMARC anomaly: Deterministic rule evidence mismatch for     
+                   verification.                                                                    
+ MEDIUM       +25  Finding #2: SPF/DKIM/DMARC anomaly: Deterministic rule evidence mismatch for     
+                   verification.                                                                    
+ MEDIUM       +20  Finding #3: SPF/DKIM/DMARC anomaly: Deterministic rule evidence mismatch for     
+                   verification.                                                                    
+ LOW          +15  Finding #4: SPF/DKIM/DMARC anomaly: Deterministic rule evidence mismatch for     
+                   verification.                                                                    
+ LOW          +10  Finding #5: SPF/DKIM/DMARC anomaly: Deterministic rule evidence mismatch for     
+                   verification.                                                                    
+
+ Indicators (1)
+ Type      Verdict        Rep  Value                           
+ URL       malicious      95%  hxxps://203[.]0[.]113[.]9/login 
+
+ Delivery Timeline
+  ● #1  mail-evil.example → mx1.corp.example [203[.]0[.]113[.]9]
+  │   Tue, 01 Dec 2026 12:00:00 +0000
+  └ #2  mx1.corp.example → inbox.corp.example [10[.]0[.]0[.]5]  +4.0s  ! private IP in path
+
+ Attachments (1)
+ Filename              Size  Status       SHA-256            
+ invoice.pdf.exe     4.0 KB  SUSPICIOUS   abcdef0123456789.. 
+
+ AI Advisory Enrichment (1)
+   ● triage (mock-v1  ● validated)

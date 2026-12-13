@@ -1,0 +1,9 @@
+=== Verdict Reveal Frames ===
+Frame 1/6:  ● SCANNING    37/100  █████▏░░░░░░░░
+Frame 2/6:  ● SCANNING    61/100  ████████▋░░░░░
+Frame 3/6:  ● SCANNING    76/100  ██████████▋░░░
+Frame 4/6:  ● SCANNING    84/100  ███████████▊░░
+Frame 5/6:  ● SCANNING    87/100  ████████████▏░
+Frame 6/6:  ▲ MALICIOUS   87/100  ████████████▏░   confidence: high (88%)
+
+Render 6 frames wall=1.31 ms, cpu=1.31 ms

@@ -1,0 +1,9 @@
+ ✓ PASS  Python                   3.14.10
+ ✓ PASS  Core dependencies        rich, sqlalchemy, fastapi, pydantic
+ ! WARN  Optional packages        missing: skops
+         ▸ Install full requirements.lock virtualenv for ML/watch
+ ✓ PASS  Database & schema        reachable, schema up-to-date
+ ✓ PASS  Upload directory         /tmp/sentinel-after-uploads
+ ✓ PASS  ML model                 model.skops present
+ ✓ PASS  Providers                AI=mock (no external API key), Intel=mock
+ ✓ PASS  Terminal                 color=truecolor, glyphs=utf-8, width=100

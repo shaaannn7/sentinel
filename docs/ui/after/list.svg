@@ -1,0 +1,86 @@
+<svg class="rich-terminal" viewBox="0 0 1238 220.79999999999998" xmlns="http://www.w3.org/2000/svg">
+    <!-- Generated with Rich https://www.textualize.io -->
+    <style>
+
+    @font-face {
+        font-family: "Fira Code";
+        src: local("FiraCode-Regular"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Regular.woff2") format("woff2"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Regular.woff") format("woff");
+        font-style: normal;
+        font-weight: 400;
+    }
+    @font-face {
+        font-family: "Fira Code";
+        src: local("FiraCode-Bold"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Bold.woff2") format("woff2"),
+                url("https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Bold.woff") format("woff");
+        font-style: bold;
+        font-weight: 700;
+    }
+
+    .terminal-3664388543-matrix {
+        font-family: Fira Code, monospace;
+        font-size: 20px;
+        line-height: 24.4px;
+        font-variant-east-asian: full-width;
+    }
+
+    .terminal-3664388543-title {
+        font-size: 18px;
+        font-weight: bold;
+        font-family: arial;
+    }
+
+    .terminal-3664388543-r1 { fill: #8b949e;font-weight: bold }
+.terminal-3664388543-r2 { fill: #c5c8c6 }
+.terminal-3664388543-r3 { fill: #3fb950;font-weight: bold }
+.terminal-3664388543-r4 { fill: #b1bac4 }
+.terminal-3664388543-r5 { fill: #ff7b72;font-weight: bold }
+    </style>
+
+    <defs>
+    <clipPath id="terminal-3664388543-clip-terminal">
+      <rect x="0" y="0" width="1219.0" height="169.79999999999998" />
+    </clipPath>
+    <clipPath id="terminal-3664388543-line-0">
+    <rect x="0" y="1.5" width="1220" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-3664388543-line-1">
+    <rect x="0" y="25.9" width="1220" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-3664388543-line-2">
+    <rect x="0" y="50.3" width="1220" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-3664388543-line-3">
+    <rect x="0" y="74.7" width="1220" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-3664388543-line-4">
+    <rect x="0" y="99.1" width="1220" height="24.65"/>
+            </clipPath>
+<clipPath id="terminal-3664388543-line-5">
+    <rect x="0" y="123.5" width="1220" height="24.65"/>
+            </clipPath>
+    </defs>
+
+    <rect fill="#292929" stroke="rgba(255,255,255,0.35)" stroke-width="1" x="1" y="1" width="1236" height="218.8" rx="8"/><text class="terminal-3664388543-title" fill="#c5c8c6" text-anchor="middle" x="618" y="27">SENTINEL&#160;after/list</text>
+            <g transform="translate(26,22)">
+            <circle cx="0" cy="0" r="7" fill="#ff5f57"/>
+            <circle cx="22" cy="0" r="7" fill="#febc2e"/>
+            <circle cx="44" cy="0" r="7" fill="#28c840"/>
+            </g>
+        
+    <g transform="translate(9, 41)" clip-path="url(#terminal-3664388543-clip-terminal)">
+    
+    <g class="terminal-3664388543-matrix">
+    <text class="terminal-3664388543-r1" x="12.2" y="20" textLength="146.4" clip-path="url(#terminal-3664388543-line-0)">Verdict&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r1" x="183" y="20" textLength="61" clip-path="url(#terminal-3664388543-line-0)">Score</text><text class="terminal-3664388543-r1" x="268.4" y="20" textLength="146.4" clip-path="url(#terminal-3664388543-line-0)">ID&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r1" x="439.2" y="20" textLength="85.4" clip-path="url(#terminal-3664388543-line-0)">When&#160;&#160;&#160;</text><text class="terminal-3664388543-r1" x="549" y="20" textLength="244" clip-path="url(#terminal-3664388543-line-0)">Sender&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r1" x="817.4" y="20" textLength="390.4" clip-path="url(#terminal-3664388543-line-0)">Subject&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="20" textLength="12.2" clip-path="url(#terminal-3664388543-line-0)">
+</text><text class="terminal-3664388543-r3" x="12.2" y="44.4" textLength="97.6" clip-path="url(#terminal-3664388543-line-1)">✓&#160;BENIGN</text><text class="terminal-3664388543-r2" x="183" y="44.4" textLength="61" clip-path="url(#terminal-3664388543-line-1)">&#160;&#160;&#160;17</text><text class="terminal-3664388543-r2" x="268.4" y="44.4" textLength="146.4" clip-path="url(#terminal-3664388543-line-1)">INV-5402D609</text><text class="terminal-3664388543-r2" x="439.2" y="44.4" textLength="85.4" clip-path="url(#terminal-3664388543-line-1)">0s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="44.4" textLength="244" clip-path="url(#terminal-3664388543-line-1)">billing@example.com&#160;</text><text class="terminal-3664388543-r2" x="817.4" y="44.4" textLength="390.4" clip-path="url(#terminal-3664388543-line-1)">Invoice&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="44.4" textLength="12.2" clip-path="url(#terminal-3664388543-line-1)">
+</text><text class="terminal-3664388543-r5" x="12.2" y="68.8" textLength="134.2" clip-path="url(#terminal-3664388543-line-2)">▲&#160;MALICIOUS</text><text class="terminal-3664388543-r2" x="183" y="68.8" textLength="61" clip-path="url(#terminal-3664388543-line-2)">&#160;&#160;&#160;56</text><text class="terminal-3664388543-r2" x="268.4" y="68.8" textLength="146.4" clip-path="url(#terminal-3664388543-line-2)">INV-778F4E1D</text><text class="terminal-3664388543-r2" x="439.2" y="68.8" textLength="85.4" clip-path="url(#terminal-3664388543-line-2)">0s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="68.8" textLength="244" clip-path="url(#terminal-3664388543-line-2)">notice@paypa1-examp…</text><text class="terminal-3664388543-r2" x="817.4" y="68.8" textLength="390.4" clip-path="url(#terminal-3664388543-line-2)">Urgent&#160;verification&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="68.8" textLength="12.2" clip-path="url(#terminal-3664388543-line-2)">
+</text><text class="terminal-3664388543-r5" x="12.2" y="93.2" textLength="134.2" clip-path="url(#terminal-3664388543-line-3)">▲&#160;MALICIOUS</text><text class="terminal-3664388543-r2" x="183" y="93.2" textLength="61" clip-path="url(#terminal-3664388543-line-3)">&#160;&#160;&#160;56</text><text class="terminal-3664388543-r2" x="268.4" y="93.2" textLength="146.4" clip-path="url(#terminal-3664388543-line-3)">INV-D6C818DD</text><text class="terminal-3664388543-r2" x="439.2" y="93.2" textLength="85.4" clip-path="url(#terminal-3664388543-line-3)">0s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="93.2" textLength="244" clip-path="url(#terminal-3664388543-line-3)">notice@paypa1-examp…</text><text class="terminal-3664388543-r2" x="817.4" y="93.2" textLength="390.4" clip-path="url(#terminal-3664388543-line-3)">Urgent&#160;verification&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="93.2" textLength="12.2" clip-path="url(#terminal-3664388543-line-3)">
+</text><text class="terminal-3664388543-r3" x="12.2" y="117.6" textLength="97.6" clip-path="url(#terminal-3664388543-line-4)">✓&#160;BENIGN</text><text class="terminal-3664388543-r2" x="183" y="117.6" textLength="61" clip-path="url(#terminal-3664388543-line-4)">&#160;&#160;&#160;&#160;0</text><text class="terminal-3664388543-r2" x="268.4" y="117.6" textLength="146.4" clip-path="url(#terminal-3664388543-line-4)">INV-0A8206CE</text><text class="terminal-3664388543-r2" x="439.2" y="117.6" textLength="85.4" clip-path="url(#terminal-3664388543-line-4)">0s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="117.6" textLength="244" clip-path="url(#terminal-3664388543-line-4)">notices@example.com&#160;</text><text class="terminal-3664388543-r2" x="817.4" y="117.6" textLength="390.4" clip-path="url(#terminal-3664388543-line-4)">Team&#160;update&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="117.6" textLength="12.2" clip-path="url(#terminal-3664388543-line-4)">
+</text><text class="terminal-3664388543-r5" x="12.2" y="142" textLength="134.2" clip-path="url(#terminal-3664388543-line-5)">▲&#160;MALICIOUS</text><text class="terminal-3664388543-r2" x="183" y="142" textLength="61" clip-path="url(#terminal-3664388543-line-5)">&#160;&#160;&#160;30</text><text class="terminal-3664388543-r2" x="268.4" y="142" textLength="146.4" clip-path="url(#terminal-3664388543-line-5)">INV-DFA326EE</text><text class="terminal-3664388543-r2" x="439.2" y="142" textLength="85.4" clip-path="url(#terminal-3664388543-line-5)">0s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="142" textLength="244" clip-path="url(#terminal-3664388543-line-5)">billing@example.test</text><text class="terminal-3664388543-r2" x="817.4" y="142" textLength="390.4" clip-path="url(#terminal-3664388543-line-5)">Invoice&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="142" textLength="12.2" clip-path="url(#terminal-3664388543-line-5)">
+</text><text class="terminal-3664388543-r3" x="12.2" y="166.4" textLength="97.6" clip-path="url(#terminal-3664388543-line-6)">✓&#160;BENIGN</text><text class="terminal-3664388543-r2" x="183" y="166.4" textLength="61" clip-path="url(#terminal-3664388543-line-6)">&#160;&#160;&#160;&#160;0</text><text class="terminal-3664388543-r2" x="268.4" y="166.4" textLength="146.4" clip-path="url(#terminal-3664388543-line-6)">INV-8F19A666</text><text class="terminal-3664388543-r2" x="439.2" y="166.4" textLength="85.4" clip-path="url(#terminal-3664388543-line-6)">1s&#160;ago&#160;</text><text class="terminal-3664388543-r4" x="549" y="166.4" textLength="244" clip-path="url(#terminal-3664388543-line-6)">unknown&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="817.4" y="166.4" textLength="390.4" clip-path="url(#terminal-3664388543-line-6)">Hello&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="terminal-3664388543-r2" x="1220" y="166.4" textLength="12.2" clip-path="url(#terminal-3664388543-line-6)">
+</text>
+    </g>
+    </g>
+</svg>
