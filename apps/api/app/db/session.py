@@ -90,11 +90,24 @@ def ensure_local_schema_for_engine(target_engine) -> None:
                 ("started_at", "DATETIME"),
                 ("completed_at", "DATETIME"),
                 ("dlq_at", "DATETIME"),
+                ("source", "VARCHAR(32) NOT NULL DEFAULT 'upload'"),
+                ("gmail_account_id", "VARCHAR(36)"),
+                ("gmail_message_id", "VARCHAR(128)"),
+                ("gmail_thread_id", "VARCHAR(128)"),
+                ("gmail_label_ids", "JSON"),
+                ("gmail_internal_date", "DATETIME"),
             ):
                 if col_name not in inv_cols:
                     connection.execute(
                         text(f"ALTER TABLE investigations ADD COLUMN {col_name} {col_ddl}")
                     )
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_investigations_gmail_account_msg "
+                    "ON investigations (gmail_account_id, gmail_message_id) "
+                    "WHERE gmail_account_id IS NOT NULL AND gmail_message_id IS NOT NULL"
+                )
+            )
         for table in TENANT_OWNED_TABLES:
             if table not in existing_tables:
                 continue
@@ -132,6 +145,7 @@ def ensure_local_schema_for_engine(target_engine) -> None:
             "outbound_integrations",
             "outbound_delivery_logs",
             "analyst_feedback",
+            "gmail_accounts",
         )
     ):
         from app.db.base import Base as AllBase  # noqa: F401
