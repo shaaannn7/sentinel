@@ -46,3 +46,24 @@ Branch: `feat/gmail-integration` (branched from `ui/terminal-redesign` @ `96c72d
 
 ### Known Blockers & Unverified Paths
 - **Real Google Cloud OAuth consent screen & live Gmail API calls**: Blocked offline without owner Google Desktop OAuth credentials and interactive browser authorization. Local behavior is verified end-to-end against `FakeGmailServer` over real loopback HTTP sockets (`127.0.0.1`).
+
+---
+
+## Stage 2 — Read-Only Gmail API Client, Migration, & `sentinel gmail scan`
+
+### Files Added / Modified
+- `apps/api/app/models/gmail.py` (`GmailAccount` ORM model — zero tokens stored)
+- `apps/api/app/models/investigation.py` (`source` default `"upload"`, `gmail_account_id`, `gmail_message_id`, `gmail_thread_id`, `gmail_label_ids`, `gmail_internal_date`, partial unique index `uq_investigations_gmail_account_msg`)
+- `apps/api/app/db/{base.py,tenant.py,session.py}` (`GMAIL_TENANT_TABLES` registered in `ALL_TENANT_OWNED_TABLES`, SQLite local schema forward-upgrade)
+- `apps/api/alembic/versions/20261213_0007_gmail_cli_accounts.py` (reversible migration `20261213_gmail_cli` from `20261207_phase7`, tested on empty & populated DB + downgrade)
+- `apps/api/app/integrations/gmail/{__init__.py,client.py}` (`GmailReadOnlyClient` enforcing HTTP `GET` + exact read-only regex allowlist + reserved write-segment blocklist, `decode_gmail_raw` with strict base64url `validate=True` & pre-decode size cap, `401` refresh retry, `429`/`403` rate-limit backoff)
+- `apps/api/app/integrations/gmail/scan.py` (query/label/`--spam`/`--since`/`--limit<=500` builder, `--dry-run`, `--force` & deduplication, preflight `sizeEstimate` vs `MAX_UPLOAD_SIZE`, bounded 4-worker fetch, `STORE_RAW_EMAIL` enforcement, per-message commits feeding `parse_email` + `create_investigation_records`, per-account lock)
+- `apps/api/sentinel_cli/{main.py,commands/gmail_cmd.py}` (`sentinel gmail scan` flags, DB sync in `connect`/`status`/`disconnect --purge`, safe rendering via `safe_markup`/`safe_str`/`verdict_symbol_and_style`)
+- `apps/api/app/tests/fakes/gmail_fake.py` & `apps/api/app/tests/test_gmail_cli_scan.py` (migration round-trip, read-only guard, resilience, query validation, `analyze` score/verdict parity, pagination, dedup, `--force`, `--dry-run`, `--spam`, `STORE_RAW_EMAIL=False`, partial failures, purge isolation, hostile markup & body canary tests)
+
+### Security Review, Bugs Found & `fp-check` Triage
+1. **Fixed — Write action path bypass against `[A-Za-z0-9_-]+` regex**: Paths `/gmail/v1/users/me/messages/send`, `/messages/batchModify`, and `/messages/batchDelete` originally matched the message-ID GET regex because those action verbs contain alphanumeric characters. Added `_FORBIDDEN_MESSAGE_SEGMENTS` enforcement inside both `validate_gmail_message_id` and `validate_readonly_request`.
+2. **Fixed — Permissive stdlib `base64.urlsafe_b64decode` ignoring invalid characters**: Python `urlsafe_b64decode` silently strips invalid non-base64 characters (`!`, etc.) unless strict validation is enabled, masking corrupted payloads (`m-bad` decoded instead of failing). Switched `decode_gmail_raw` to `base64.b64decode(..., altchars=b"-_", validate=True)`.
+3. **Fixed — Local function shadow in CLI handler**: `gmail_cmd.py` defined `def run_gmail_scan` masking imported `scan.run_gmail_scan`; aliased import as `execute_gmail_scan`.
+4. **Confirmed — Pipeline & DB invariants**: Zero write/modify HTTP methods anywhere in `client.py`, `follow_redirects=False` maintained across client & OAuth, existing `analyze`/`inbox`/upload rows unaffected (`source="upload"`), and `disconnect --purge` removes only linked Gmail investigations while preserving manual uploads.
+

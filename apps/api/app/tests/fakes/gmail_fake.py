@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 import secrets
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -44,6 +47,7 @@ class FakeGmailMessage:
     size_estimate: Optional[int] = None
     history_id: str = "1001"
     snippet: str = ""
+    override_raw_b64: Optional[str] = None
 
     def effective_size(self) -> int:
         return self.size_estimate if self.size_estimate is not None else len(self.raw_bytes)
@@ -82,6 +86,7 @@ class FakeGmailState:
     allow_plain_pkce: bool = False
     omit_refresh_token_on_exchange: bool = False
     auto_approve_auth: bool = True
+    max_page_size: int = 100
     queued_api_errors: List[Tuple[int, Dict[str, Any], Dict[str, str]]] = field(default_factory=list)
 
     # Storage & counters
@@ -92,6 +97,9 @@ class FakeGmailState:
     valid_refresh_tokens: set[str] = field(default_factory=set)
     revoked_tokens: List[str] = field(default_factory=list)
     requests_log: List[Dict[str, Any]] = field(default_factory=list)
+    listed_queries: List[Dict[str, Any]] = field(default_factory=list)
+    minimal_get_ids: List[str] = field(default_factory=list)
+    raw_get_ids: List[str] = field(default_factory=list)
     token_exchange_count: int = 0
     refresh_count: int = 0
     lock: threading.RLock = field(default_factory=threading.RLock)
@@ -226,6 +234,20 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(404, {"error": {"code": 404, "message": f"Unknown POST path: {parsed.path}"}})
+
+    def _handle_forbidden_write(self, method: str) -> None:
+        parsed = urlparse(self.path)
+        self._record_request(method, parsed.path, [])
+        self._send_json(405, {"error": {"code": 405, "message": f"Method {method} forbidden"}})
+
+    def do_PUT(self) -> None:
+        self._handle_forbidden_write("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle_forbidden_write("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._handle_forbidden_write("DELETE")
 
     def _handle_authorize(self, query: Dict[str, List[str]]) -> None:
         client_id = (query.get("client_id") or [""])[0]
@@ -434,16 +456,62 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": {"code": 400, "message": "Invalid pageToken"}})
             return
         label_ids = query.get("labelIds") or []
+        q_str = (query.get("q") or [""])[0]
+        include_spam_trash = ((query.get("includeSpamTrash") or ["false"])[0]).lower() == "true"
+
+        min_epoch_ms: Optional[int] = None
+        m_newer = re.search(r"newer_than:(\d+)d\b", q_str)
+        if m_newer:
+            days = int(m_newer.group(1))
+            min_epoch_ms = int((time.time() - days * 86400) * 1000)
+        m_after = re.search(r"after:([^\s)]+)", q_str)
+        if m_after:
+            raw_after = m_after.group(1)
+            if "/" in raw_after:
+                dt = datetime.strptime(raw_after, "%Y/%m/%d").replace(tzinfo=timezone.utc)
+                min_epoch_ms = max(min_epoch_ms or 0, int(dt.timestamp() * 1000))
+            elif raw_after.isdigit():
+                min_epoch_ms = max(min_epoch_ms or 0, int(raw_after) * 1000)
 
         with self.state.lock:
+            self.state.listed_queries.append(
+                {
+                    "q": q_str,
+                    "labelIds": list(label_ids),
+                    "includeSpamTrash": include_spam_trash,
+                    "maxResults": max_results,
+                    "pageToken": page_token,
+                }
+            )
             ordered = sorted(
                 self.state.messages.values(),
                 key=lambda m: (-m.internal_date_ms, m.id),
             )
+            if not include_spam_trash:
+                ordered = [
+                    m for m in ordered
+                    if "SPAM" not in m.label_ids and "TRASH" not in m.label_ids
+                ]
+            if "-in:trash" in q_str.lower():
+                ordered = [m for m in ordered if "TRASH" not in m.label_ids]
+            if "in:spam" in q_str.lower() and "-in:spam" not in q_str.lower():
+                ordered = [m for m in ordered if "SPAM" in m.label_ids]
+            if min_epoch_ms is not None:
+                ordered = [m for m in ordered if m.internal_date_ms >= min_epoch_ms]
             if label_ids:
                 required = set(label_ids)
                 ordered = [m for m in ordered if required.issubset(set(m.label_ids))]
-            page = ordered[offset : offset + max_results]
+            for token in re.findall(
+                r"[A-Za-z0-9_.@-]+",
+                re.sub(r"(?:-?in|newer_than|after|label):[^\s)]+", "", q_str),
+            ):
+                low_tok = token.lower()
+                if low_tok in {"or", "and", "not"}:
+                    continue
+                ordered = [m for m in ordered if low_tok in m.raw_bytes.decode("utf-8", errors="replace").lower()]
+
+            effective_page_size = min(max_results, max(1, int(self.state.max_page_size)))
+            page = ordered[offset : offset + effective_page_size]
             next_offset = offset + len(page)
             has_more = next_offset < len(ordered)
 
@@ -469,6 +537,10 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
         fmt = (query.get("format") or ["full"])[0]
         with self.state.lock:
             msg = self.state.messages.get(msg_id)
+            if fmt == "minimal":
+                self.state.minimal_get_ids.append(msg_id)
+            elif fmt == "raw":
+                self.state.raw_get_ids.append(msg_id)
         if msg is None:
             self._send_json(404, {"error": {"code": 404, "message": "Requested entity was not found."}})
             return
@@ -483,7 +555,10 @@ class _FakeGmailHandler(BaseHTTPRequestHandler):
             "sizeEstimate": msg.effective_size(),
         }
         if fmt == "raw":
-            base_payload["raw"] = base64.urlsafe_b64encode(msg.raw_bytes).decode("ascii").rstrip("=")
+            if msg.override_raw_b64 is not None:
+                base_payload["raw"] = msg.override_raw_b64
+            else:
+                base_payload["raw"] = base64.urlsafe_b64encode(msg.raw_bytes).decode("ascii").rstrip("=")
         self._send_json(200, base_payload)
 
     def _handle_history(self, query: Dict[str, List[str]]) -> None:

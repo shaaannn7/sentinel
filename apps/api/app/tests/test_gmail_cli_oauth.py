@@ -53,9 +53,20 @@ def _direct_get(url: str, *, follow_redirects: bool = False, timeout: float = 5.
 
 
 def _apply_fake_env(monkeypatch: pytest.MonkeyPatch, server: FakeGmailServer, cfg_dir: Path) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import session as session_mod
+
+    db_file = cfg_dir / "sentinel.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    test_session = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+    monkeypatch.setattr(session_mod, "engine", test_engine)
+    monkeypatch.setattr(session_mod, "SessionLocal", test_session)
+
     monkeypatch.setenv("SENTINEL_CONFIG_DIR", str(cfg_dir))
     monkeypatch.setenv("SENTINEL_GMAIL_DISABLE_KEYRING", "1")
-    monkeypatch.setenv("SENTINEL_DB_PATH", str(cfg_dir / "sentinel.db"))
+    monkeypatch.setenv("SENTINEL_DB_PATH", str(db_file))
     for k, v in server.env_vars().items():
         if v:
             monkeypatch.setenv(k, v)
