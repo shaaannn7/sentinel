@@ -350,3 +350,48 @@ def test_imap_tls_required_pooling_idle_uid_sync_and_auth_errors(monkeypatch, tm
         set_worker_session_factory(None)
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_imap_idle_probe_does_not_mutate_socket_timeout_or_poison_buffered_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IDLE probe must use select() so Python 3.12 SocketIO never sees a read TimeoutError."""
+    from typing import Any
+    from app.services.connectors.imap import _run_idle_probe
+
+    timeout_calls: list[float] = []
+    sent: list[bytes] = []
+
+    class _FakeSock:
+        def fileno(self) -> int:
+            return 0
+
+        def pending(self) -> int:
+            return 0
+
+        def settimeout(self, val: float) -> None:
+            timeout_calls.append(val)
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.sock = _FakeSock()
+            self._lines = iter([b"+ idling\r\n", b"* 1 EXISTS\r\n", b"TAG1 OK IDLE terminated\r\n"])
+
+        def _new_tag(self) -> bytes:
+            return b"TAG1"
+
+        def send(self, data: bytes) -> None:
+            sent.append(data)
+
+        def readline(self) -> bytes:
+            return next(self._lines, b"")
+
+    import app.services.connectors.imap as imap_mod
+
+    fake_client: Any = _FakeClient()
+    monkeypatch.setattr(imap_mod.select, "select", lambda r, w, x, t: ([], [], []))
+    _run_idle_probe(fake_client, 0.25)
+
+    assert timeout_calls == []
+    assert sent == [b"TAG1 IDLE\r\n", b"DONE\r\n"]
+    assert next(fake_client._lines, b"EOF") == b"EOF"
