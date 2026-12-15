@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import socket
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
@@ -135,6 +136,36 @@ def is_safe_domain(domain: str) -> bool:
     return True
 
 
+def resolve_and_validate_addresses(hostname: str) -> tuple[str, ...]:
+    """Resolve a hostname and return only globally routable addresses."""
+    clean = hostname.strip().lower().rstrip(".")
+    if not is_safe_domain(clean):
+        return ()
+
+    try:
+        ipaddress.ip_address(clean)
+        return (clean,) if is_safe_ip(clean) else ()
+    except ValueError:
+        pass
+
+    try:
+        results = socket.getaddrinfo(clean, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
+    except (socket.gaierror, OSError):
+        return ()
+
+    resolved_ips = {str(result[4][0]).strip() for result in results if result[4] and result[4][0]}
+    if not resolved_ips:
+        return ()
+    if not all(is_safe_ip(resolved_ip) for resolved_ip in resolved_ips):
+        return ()
+    return tuple(sorted(resolved_ips, key=lambda resolved_ip: ipaddress.ip_address(resolved_ip).version))
+
+
+def resolve_and_validate_hostname(hostname: str) -> bool:
+    """Return whether every resolved address for a hostname is globally routable."""
+    return bool(resolve_and_validate_addresses(hostname))
+
+
 def _parse_shorthand_ipv4(host: str) -> str | None:
     """Parse decimal/octal/hex and 1-4 part inet_aton IPv4 host representations."""
     parts = host.split(".")
@@ -178,7 +209,7 @@ def _parse_shorthand_ipv4(host: str) -> str | None:
     return str(ipaddress.IPv4Address(packed))
 
 
-def is_safe_url(url: str) -> bool:
+def is_safe_url(url: str, *, resolve_dns: bool = False) -> bool:
     """Return true only for external HTTP/HTTPS URLs targeting globally routable endpoints.
 
     Rejects:
@@ -212,7 +243,9 @@ def is_safe_url(url: str) -> bool:
         ipaddress.ip_address(hostname)
         return is_safe_ip(hostname)
     except ValueError:
-        return is_safe_domain(hostname)
+        if not is_safe_domain(hostname):
+            return False
+        return resolve_and_validate_hostname(hostname) if resolve_dns else True
 
 
 # Backwards compatibility alias
@@ -399,5 +432,7 @@ __all__ = [
     "is_safe_ip",
     "is_safe_domain",
     "is_safe_url",
+    "resolve_and_validate_addresses",
+    "resolve_and_validate_hostname",
     "is_safe_for_external_lookup",
 ]

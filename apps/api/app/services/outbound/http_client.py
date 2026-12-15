@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
 import random
 import time
@@ -13,6 +14,7 @@ import httpx
 from app.core.config import settings
 from app.models.outbound import OutboundIntegration
 from app.services.connectors.base import sanitize_connector_error, validate_connector_endpoint
+from app.services.threat_intel import resolve_and_validate_addresses
 
 
 @dataclass
@@ -43,6 +45,25 @@ def resolve_integration_url(
     return validate_connector_endpoint(raw_url)
 
 
+def pin_url_to_resolved_ip(url: str) -> tuple[str, str]:
+    """Replace a hostname with one validated IP and return the original hostname."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    try:
+        ipaddress.ip_address(host)
+        return url, host
+    except ValueError:
+        pass
+
+    addresses = resolve_and_validate_addresses(host)
+    if not addresses:
+        raise ValueError("Connector endpoint hostname could not be resolved safely")
+
+    pinned_ip = addresses[0]
+    pinned = httpx.URL(url).copy_with(host=pinned_ip)
+    return str(pinned), host
+
+
 def send_json_with_retries(
     url: str,
     *,
@@ -53,7 +74,13 @@ def send_json_with_retries(
 ) -> HttpDeliveryResult:
     """Execute a bounded JSON HTTP request with exponential jittered retries on transient failures."""
     validated_url = validate_connector_endpoint(url)
-    host = (urlsplit(validated_url).hostname or "").lower()
+    pinned_url, host = pin_url_to_resolved_ip(validated_url)
+    parsed = urlsplit(validated_url)
+    host_header = host
+    if parsed.port is not None:
+        host_header = f"{host}:{parsed.port}"
+    pinned_headers = dict(headers)
+    pinned_headers["Host"] = host_header
     attempts_limit = max(1, int(max_attempts or (settings.PROVIDER_RETRY_ATTEMPTS + 1)))
 
     last_status: int | None = None
@@ -66,12 +93,18 @@ def send_json_with_retries(
     ) as client:
         for attempt in range(1, attempts_limit + 1):
             try:
-                response = client.request(
-                    method=method.upper(),
-                    url=validated_url,
-                    content=body_bytes,
-                    headers=headers,
-                )
+                request_kwargs: dict[str, Any] = {
+                    "method": method.upper(),
+                    "url": pinned_url,
+                    "content": body_bytes,
+                    "headers": pinned_headers,
+                }
+                if parsed.scheme.lower() == "https":
+                    try:
+                        ipaddress.ip_address(host)
+                    except ValueError:
+                        request_kwargs["extensions"] = {"sni_hostname": host}
+                response = client.request(**request_kwargs)
                 last_status = response.status_code
                 if 200 <= response.status_code < 300:
                     parsed: dict[str, Any] | None = None
