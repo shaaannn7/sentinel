@@ -17,7 +17,14 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.services.artifact_storage import LocalArtifactStorage
-from app.services.threat_intel import is_safe_ip, is_safe_domain, is_safe_url, ThreatIntelProvider
+from app.services.threat_intel import (
+    ThreatIntelProvider,
+    is_safe_domain,
+    is_safe_ip,
+    is_safe_url,
+    resolve_and_validate_hostname,
+)
+from app.services.outbound.http_client import pin_url_to_resolved_ip
 from app.brain.ml.classifier import BrainClassifier, META_PATH, MODEL_PATH
 
 
@@ -85,6 +92,39 @@ def test_ssrf_safe_url_detection():
 
     assert is_safe_url("https://www.google.com/search?q=test") is True
     assert is_safe_url("https://api.github.com/repos") is True
+
+
+def test_ssrf_dns_resolution_rejects_internal_answers(monkeypatch):
+    def fail_dns_resolution(*args, **kwargs):
+        raise OSError("DNS unavailable")
+
+    monkeypatch.setattr(
+        "app.services.threat_intel.socket.getaddrinfo",
+        fail_dns_resolution,
+    )
+    assert is_safe_url("https://example.org/api", resolve_dns=True) is False
+
+    monkeypatch.setattr(
+        "app.services.threat_intel.socket.getaddrinfo",
+        lambda *args, **kwargs: [
+            (2, 1, 6, "", ("93.184.216.34", 0)),
+            (2, 1, 6, "", ("127.0.0.1", 0)),
+        ],
+    )
+    assert resolve_and_validate_hostname("example.org") is False
+
+    monkeypatch.setattr(
+        "app.services.threat_intel.socket.getaddrinfo",
+        lambda *args, **kwargs: [
+            (2, 1, 6, "", ("93.184.216.34", 0)),
+            (10, 1, 6, "", ("2606:2800:220:1:248:1893:25c8:1946", 0)),
+        ],
+    )
+    assert resolve_and_validate_hostname("example.org") is True
+
+    pinned_url, pinned_host = pin_url_to_resolved_ip("https://example.org:8443/api")
+    assert pinned_url == "https://93.184.216.34:8443/api"
+    assert pinned_host == "example.org"
 
 
 def test_threat_intel_blocks_internal_ip_lookup():
