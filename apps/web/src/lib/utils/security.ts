@@ -2,6 +2,10 @@ import DOMPurify from 'dompurify';
 
 const URL_RE = /\b(https?:\/\/[^\s"'<>]+)/gi;
 
+export type ObservableKind = 'auto' | 'url' | 'domain' | 'ip' | 'email' | 'hash' | 'text';
+
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/;
+
 export function defangUrl(raw: string): string {
   const cleanScheme = raw
     .replace(/^https:\/\//i, 'hxxps://')
@@ -12,6 +16,37 @@ export function defangUrl(raw: string): string {
   }
   const [, prefix, host, rest] = schemeSplit;
   return `${prefix}${host.replace(/\./g, '[.]').replace(/@/g, '[at]')}${rest}`;
+}
+
+export function defangIp(raw: string): string {
+  return raw.replace(/\./g, '[.]').replace(/:/g, '[:]');
+}
+
+export function defangDomain(raw: string): string {
+  return raw.replace(/\./g, '[.]');
+}
+
+export function defangEmail(raw: string): string {
+  return raw.replace(/@/g, '[at]').replace(/\./g, '[.]');
+}
+
+export function defangObservable(raw: string, kind: ObservableKind = 'auto'): string {
+  if (!raw) return '';
+  if (kind === 'url') return defangUrl(raw);
+  if (kind === 'ip') return defangIp(raw);
+  if (kind === 'domain') return defangDomain(raw);
+  if (kind === 'email') return defangEmail(raw);
+  if (kind === 'hash') return raw;
+  if (kind === 'text') return defangTextUrls(raw);
+
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return defangUrl(trimmed);
+  if (trimmed.includes('@')) return defangEmail(trimmed);
+  if (IPV4_RE.test(trimmed) || (trimmed.includes(':') && /^[0-9a-fA-F:[\]]+$/.test(trimmed))) {
+    return defangIp(trimmed);
+  }
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(trimmed)) return defangDomain(trimmed);
+  return defangTextUrls(raw);
 }
 
 export function defangTextUrls(text: string): string {
