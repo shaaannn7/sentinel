@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type {
+  EnrichedIndicatorResult,
   FeedbackCreateRequest,
   InvestigationListParams,
   InvestigationStatus,
@@ -137,9 +138,45 @@ export function useEnrichInvestigation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.investigations.enrich(id),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (Array.isArray(data?.results)) {
+        queryClient.setQueryData<EnrichedIndicatorResult[]>(['investigation', id, 'enrich'], data.results);
+      }
       void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
     },
+  });
+}
+
+export function useDeleteInvestigation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.investigations.remove(id),
+    onSuccess: (_res, id) => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['investigations'] });
+    },
+  });
+}
+
+export function useInvestigationAuditLogs(
+  investigationId: string | undefined,
+  externalId: string | undefined,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: ['audit-logs', 'investigation', investigationId],
+    queryFn: async () => {
+      const res = await api.audit.list({ limit: 100 });
+      const filtered = (res.items || []).filter(
+        (entry) =>
+          entry.resource_id === investigationId ||
+          (externalId && String(entry.details?.external_id || '') === externalId),
+      );
+      return { items: filtered, totalFetched: res.items.length, totalTenantLogs: res.total };
+    },
+    enabled: Boolean(investigationId) && enabled,
+    staleTime: 10_000,
+    retry: RETRY,
   });
 }
 
@@ -168,6 +205,7 @@ export function useSubmitFeedback(id: string) {
     mutationFn: (payload: FeedbackCreateRequest) => api.investigations.submitFeedback(id, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['investigation', id, 'feedback'] });
+      void queryClient.invalidateQueries({ queryKey: ['feedback', 'tenant'] });
       void queryClient.invalidateQueries({ queryKey: ['brain', 'drift'] });
     },
   });

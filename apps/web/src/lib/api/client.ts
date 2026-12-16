@@ -17,6 +17,7 @@ import type {
   ConnectorTestResponse,
   ConnectorUpdateRequest,
   DeliveryLogListResponse,
+  EnrichedIndicatorResult,
   FeedbackCreateRequest,
   FeedbackListResponse,
   FeedbackResponse,
@@ -346,6 +347,12 @@ export function normalizeInvestigationDetail(raw: InvestigationDetailResponse): 
     scoreVersion: raw.score_version,
     analysisWarnings: raw.analysis_warnings || [],
     requestId: raw.request_id,
+    queuedAt: raw.queued_at,
+    startedAt: raw.started_at,
+    completedAt: raw.completed_at,
+    artifactFilename: firstArtifact?.filename,
+    artifactFileSize: firstArtifact?.file_size,
+    artifactSha256: firstArtifact?.sha256,
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
     findings: raw.findings || [],
@@ -537,6 +544,9 @@ export const api = {
           scoreVersion: item.score_version,
           analysisWarnings: item.analysis_warnings || [],
           requestId: item.request_id,
+          queuedAt: item.queued_at,
+          startedAt: item.started_at,
+          completedAt: item.completed_at,
           createdAt: item.created_at,
           updatedAt: item.updated_at,
         })),
@@ -594,9 +604,16 @@ export const api = {
       }),
 
     enrich: (id: string) =>
-      request<Record<string, unknown>>(`/api/v1/investigations/${encodeURIComponent(id)}/enrich`, {
-        method: 'POST',
-      }),
+      request<{ investigation_id: string; results: EnrichedIndicatorResult[] }>(
+        `/api/v1/investigations/${encodeURIComponent(id)}/enrich`,
+        { method: 'POST' },
+      ),
+
+    remove: (id: string) =>
+      request<{ status: string; investigation_id: string; external_id: string; deleted_artifacts: number }>(
+        `/api/v1/investigations/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      ),
 
     listFeedback: (id: string) =>
       request<FeedbackListResponse>(`/api/v1/investigations/${encodeURIComponent(id)}/feedback`),

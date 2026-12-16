@@ -16,6 +16,19 @@ export type Verdict = 'benign' | 'suspicious' | 'phishing' | 'malicious' | 'unkn
 export type InvestigationStatus = 'queued' | 'pending' | 'processing' | 'completed' | 'failed';
 export type Severity = 'low' | 'medium' | 'high' | 'critical';
 
+export interface EnrichedIndicatorResult {
+  indicator: string;
+  indicator_type: string;
+  verdict: string;
+  confidence: number;
+  source: string;
+  first_seen: string;
+  last_seen: string;
+  tags: string[];
+  categories: string[];
+  references: string[];
+}
+
 export interface Indicator {
   id: string;
   type: string;
@@ -138,6 +151,12 @@ export interface InvestigationSummary {
   scoreVersion?: string;
   analysisWarnings: string[];
   requestId?: string | null;
+  queuedAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  artifactFilename?: string;
+  artifactFileSize?: number;
+  artifactSha256?: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -153,16 +153,38 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
   return clean;
 }
 
-export function buildSandboxedEmailSrcDoc(sanitizedHtml: string): string {
+export function buildSandboxedEmailSrcDoc(
+  sanitizedHtml: string,
+  theme: 'dark' | 'light' = 'dark',
+): string {
+  const palette =
+    theme === 'light'
+      ? {
+          text: '#0f172a',
+          bg: '#f8fafc',
+          link: '#9a3412',
+          quoteBorder: '#cbd5e1',
+          quoteText: '#475569',
+          tableBorder: '#cbd5e1',
+        }
+      : {
+          text: '#e2e8f0',
+          bg: '#0d1422',
+          link: '#f8c76a',
+          quoteBorder: '#334155',
+          quoteText: '#94a3b8',
+          tableBorder: '#334155',
+        };
+
   return [
     '<!DOCTYPE html>',
     '<html><head><meta charset="utf-8" />',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'none\'; script-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\';" />',
     '<style>',
-    'body { margin: 0; padding: 14px; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: #e2e8f0; background: #0d1422; overflow-wrap: anywhere; }',
-    'a, [data-defanged-href] { color: #f8c76a; text-decoration: underline dotted; cursor: not-allowed; }',
-    'blockquote { border-left: 3px solid #334155; margin: 8px 0; padding-left: 12px; color: #94a3b8; }',
-    'table { border-collapse: collapse; max-width: 100%; } td, th { border: 1px solid #334155; padding: 4px 8px; }',
+    `body { margin: 0; padding: 14px; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: ${palette.text}; background: ${palette.bg}; overflow-wrap: anywhere; }`,
+    `a, [data-defanged-href] { color: ${palette.link}; text-decoration: underline dotted; cursor: not-allowed; }`,
+    `blockquote { border-left: 3px solid ${palette.quoteBorder}; margin: 8px 0; padding-left: 12px; color: ${palette.quoteText}; }`,
+    `table { border-collapse: collapse; max-width: 100%; } td, th { border: 1px solid ${palette.tableBorder}; padding: 4px 8px; }`,
     '</style></head>',
     `<body>${sanitizedHtml}</body></html>`,
   ].join('');
