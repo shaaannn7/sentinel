@@ -91,10 +91,12 @@ function MenuTrigger({
 function MenuContent({
   children,
   align = 'right',
+  side = 'bottom',
   className,
 }: {
   children: React.ReactNode;
   align?: 'left' | 'right';
+  side?: 'bottom' | 'top';
   className?: string;
 }) {
   const { open, setOpen, menuId, listRef, triggerRef } = useMenuContext('Menu.Content');
@@ -144,7 +146,8 @@ function MenuContent({
       role="menu"
       onKeyDown={onKeyDown}
       className={cn(
-        'absolute z-drawer mt-1.5 min-w-[200px] rounded-lg border border-line-default bg-surface-raised p-1 shadow-modal',
+        'absolute z-drawer min-w-[200px] rounded-lg border border-line-default bg-surface-raised p-1 shadow-modal',
+        side === 'top' ? 'bottom-full mb-1.5' : 'mt-1.5',
         align === 'right' ? 'right-0' : 'left-0',
         className,
       )}

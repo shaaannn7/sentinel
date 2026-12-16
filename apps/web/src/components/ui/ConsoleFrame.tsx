@@ -14,8 +14,8 @@ export interface ConsoleNavItem {
 export interface ConsoleFrameProps {
   brand: React.ReactNode;
   brandCompact?: React.ReactNode;
-  sidebarContent: (collapsed: boolean) => React.ReactNode;
-  sidebarFooter?: (collapsed: boolean) => React.ReactNode;
+  sidebarContent: (collapsed: boolean, closeDrawer?: () => void) => React.ReactNode;
+  sidebarFooter?: (collapsed: boolean, closeDrawer?: () => void) => React.ReactNode;
   topBar: React.ReactNode;
   mobileHeaderActions?: React.ReactNode;
   children: React.ReactNode;
@@ -43,6 +43,7 @@ export function ConsoleFrame({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const openBtnRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const closeDrawer = () => setDrawerOpen(false);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -142,9 +143,9 @@ export function ConsoleFrame({
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto px-3 py-3">{sidebarContent(false)}</div>
+            <div className="flex-1 overflow-y-auto px-3 py-3">{sidebarContent(false, closeDrawer)}</div>
             {sidebarFooter && (
-              <div className="p-3 border-t border-line-subtle shrink-0">{sidebarFooter(false)}</div>
+              <div className="p-3 border-t border-line-subtle shrink-0">{sidebarFooter(false, closeDrawer)}</div>
             )}
           </div>
         </div>
