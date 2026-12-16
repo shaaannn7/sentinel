@@ -269,3 +269,19 @@ export interface BrainDriftResponse {
   alerts?: string[];
   [key: string]: unknown;
 }
+
+export interface QueueStatusResponse {
+  mode: 'inline' | 'redis' | string;
+  queue_name: string;
+  tenant_queued: number;
+  tenant_active: number;
+  global_failed_registry: number;
+  circuit_breakers?: Record<
+    string,
+    {
+      state?: string;
+      failure_count?: number;
+      [key: string]: unknown;
+    }
+  >;
+}

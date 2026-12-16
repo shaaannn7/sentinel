@@ -11,13 +11,24 @@ import type {
 const STALE_TIME = 15_000;
 const RETRY = 1;
 
-export function useInvestigations(params: InvestigationListParams = {}) {
+export interface UseInvestigationsQueryOptions {
+  enabled?: boolean;
+  refetchInterval?: number | false;
+  refetchOnWindowFocus?: boolean;
+}
+
+export function useInvestigations(
+  params: InvestigationListParams = {},
+  options: UseInvestigationsQueryOptions = {},
+) {
   return useQuery({
     queryKey: ['investigations', params],
-    queryFn: () => api.investigations.list(params),
+    queryFn: ({ signal }) => api.investigations.list(params, { signal }),
+    enabled: options.enabled ?? true,
     staleTime: STALE_TIME,
     retry: RETRY,
-    refetchOnWindowFocus: false,
+    refetchInterval: options.refetchInterval ?? false,
+    refetchOnWindowFocus: options.refetchOnWindowFocus ?? false,
   });
 }
 
@@ -170,5 +181,45 @@ export function useHealth(enabled = true) {
     staleTime: 10_000,
     refetchInterval: enabled ? 30_000 : false,
     retry: 0,
+  });
+}
+
+export function useJobsStatus(enabled = true, refetchInterval: number | false = 30_000) {
+  return useQuery({
+    queryKey: ['jobs', 'status'],
+    queryFn: () => api.jobs.status(),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
+  });
+}
+
+export function useTenantFeedback(
+  limit = 200,
+  enabled = true,
+  refetchInterval: number | false = 30_000,
+) {
+  return useQuery({
+    queryKey: ['feedback', 'tenant', limit],
+    queryFn: () => api.feedback.list(limit),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
+  });
+}
+
+export function useConnectorsHealth(enabled = false, refetchInterval: number | false = 60_000) {
+  return useQuery({
+    queryKey: ['connectors', 'health'],
+    queryFn: () => api.connectors.list(),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
   });
 }

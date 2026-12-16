@@ -34,6 +34,7 @@ import type {
   OutboundIntegrationListResponse,
   OutboundIntegrationResponse,
   OutboundIntegrationUpdateRequest,
+  QueueStatusResponse,
   ReadyResponse,
   RetentionPurgeResponse,
   TenantSettingsResponse,
@@ -720,7 +721,7 @@ export const api = {
   },
 
   jobs: {
-    status: () => request<Record<string, unknown>>('/api/v1/jobs/status'),
+    status: () => request<QueueStatusResponse>('/api/v1/jobs/status'),
     dlq: () => request<Record<string, unknown>>('/api/v1/jobs/dlq'),
   },
 

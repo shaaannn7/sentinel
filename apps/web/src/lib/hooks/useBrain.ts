@@ -4,11 +4,20 @@ import type { BrainDriftResponse, BrainExplanation, BrainStatus } from '../api/t
 
 export type { BrainDriftResponse, BrainExplanation, BrainStatus };
 
-export function useBrainStatus() {
+export interface UseBrainQueryOptions {
+  enabled?: boolean;
+  refetchInterval?: number | false;
+  refetchOnWindowFocus?: boolean;
+}
+
+export function useBrainStatus(options: UseBrainQueryOptions = {}) {
   return useQuery<BrainStatus>({
     queryKey: ['brain', 'status'],
     queryFn: () => api.brain.status(),
-    refetchInterval: 15000,
+    enabled: options.enabled ?? true,
+    refetchInterval: options.refetchInterval ?? 15000,
+    refetchOnWindowFocus: options.refetchOnWindowFocus ?? false,
+    retry: 0,
   });
 }
 

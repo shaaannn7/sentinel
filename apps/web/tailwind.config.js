@@ -26,6 +26,7 @@ module.exports = {
           muted: 'rgb(var(--text-muted-rgb) / <alpha-value>)',
         },
         focusRing: 'rgb(var(--focus-ring-rgb) / <alpha-value>)',
+        'focus-ring': 'rgb(var(--focus-ring-rgb) / <alpha-value>)',
         verdict: {
           malicious: {
             fg: 'var(--verdict-malicious-fg)',
