@@ -55,15 +55,33 @@ export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '
 const ACCESS_TOKEN_KEY = 'sentinel_access_token';
 const API_KEY_STORAGE_KEY = 'sentinel_api_key';
 
+const sessionExpiredListeners = new Set<() => void>();
+
+export function subscribeSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+function notifySessionExpired(): void {
+  sessionExpiredListeners.forEach((listener) => listener());
+}
+
 export function getStoredAccessToken(): string {
   if (typeof window === 'undefined') return '';
+  if (!API_BASE) {
+    window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    return '';
+  }
   return window.sessionStorage.getItem(ACCESS_TOKEN_KEY) || '';
 }
 
 export function setStoredAccessToken(token: string | null): void {
   if (typeof window === 'undefined') return;
   window.localStorage.removeItem(ACCESS_TOKEN_KEY);
-  if (token) {
+  if (token && API_BASE) {
     window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
   } else {
     window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
@@ -72,12 +90,8 @@ export function setStoredAccessToken(token: string | null): void {
 
 export function getStoredApiKey(): string {
   if (typeof window === 'undefined') return process.env.NEXT_PUBLIC_API_KEY || '';
-  return (
-    window.sessionStorage.getItem(API_KEY_STORAGE_KEY) ||
-    window.localStorage.getItem(API_KEY_STORAGE_KEY) ||
-    process.env.NEXT_PUBLIC_API_KEY ||
-    ''
-  );
+  window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+  return window.sessionStorage.getItem(API_KEY_STORAGE_KEY) || process.env.NEXT_PUBLIC_API_KEY || '';
 }
 
 export function setStoredApiKey(key: string | null): void {
@@ -246,6 +260,15 @@ async function performFetch(
     }
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        !endpoint.startsWith('/api/v1/auth/login') &&
+        !endpoint.startsWith('/api/v1/auth/refresh') &&
+        !endpoint.startsWith('/api/v1/auth/me')
+      ) {
+        setStoredAccessToken(null);
+        notifySessionExpired();
+      }
       let errorBody: unknown;
       try {
         errorBody = await response.json();
@@ -473,7 +496,10 @@ export const api = {
   },
 
   investigations: {
-    list: async (params: InvestigationListParams = {}): Promise<InvestigationListResponse> => {
+    list: async (
+      params: InvestigationListParams = {},
+      requestOptions?: { signal?: AbortSignal },
+    ): Promise<InvestigationListResponse> => {
       const page = params.page || 1;
       const limit = params.pageSize || 50;
       const skip = (page - 1) * limit;
@@ -492,6 +518,7 @@ export const api = {
 
       const res = await request<{ total: number; items: InvestigationDetailResponse[] }>(
         `/api/v1/investigations?${searchParams.toString()}`,
+        requestOptions?.signal ? { signal: requestOptions.signal } : {},
       );
       return {
         investigations: (res.items || []).map((item) => ({

@@ -162,12 +162,13 @@ export function useSubmitFeedback(id: string) {
   });
 }
 
-export function useHealth() {
+export function useHealth(enabled = true) {
   return useQuery({
     queryKey: ['health'],
     queryFn: () => api.health.ready(),
+    enabled,
     staleTime: 10_000,
-    refetchInterval: 30_000,
+    refetchInterval: enabled ? 30_000 : false,
     retry: 0,
   });
 }
