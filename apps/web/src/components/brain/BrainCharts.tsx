@@ -98,18 +98,21 @@ export function PerClassMetricsChart({ data }: { data: PerClassChartRow[] }) {
               name="Precision"
               fill="rgb(var(--accent-rgb))"
               radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
             />
             <Bar
               dataKey="recall"
               name="Recall"
               fill="rgb(var(--verdict-suspicious-accent-rgb))"
               radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
             />
             <Bar
               dataKey="f1"
               name="F1 Score"
               fill="rgb(var(--verdict-benign-accent-rgb))"
               radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
             />
           </BarChart>
         </ResponsiveContainer>
@@ -158,6 +161,7 @@ export function EnsembleWeightsChart({ data }: { data: EnsembleWeightRow[] }) {
               name="Weight"
               fill="rgb(var(--accent-rgb))"
               radius={[0, 4, 4, 0]}
+              isAnimationActive={false}
             />
           </BarChart>
         </ResponsiveContainer>

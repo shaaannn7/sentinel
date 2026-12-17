@@ -482,7 +482,7 @@ export default function SmartInboxPage() {
 
               <Banner tone="info">
                 <span className="text-xs text-ink-secondary">
-                  Note: Smart Inbox hydrates attachment, indicator, and header details lazily when you open a message (<code className="font-mono">API_GAPS.md</code>).
+                  Note: Smart Inbox loads full attachment, indicator, and header details on demand when you open a message.
                 </span>
               </Banner>
             </div>
