@@ -25,11 +25,17 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _wait_http(port: int, path: str, proc: subprocess.Popen[bytes] | None = None, timeout_s: float = 45.0) -> None:
+def _wait_http(
+    port: int,
+    path: str,
+    proc: subprocess.Popen[bytes] | None = None,
+    log_path: Path | None = None,
+    timeout_s: float = 45.0,
+) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc is not None and proc.poll() is not None:
-            out = proc.stdout.read().decode("utf-8", errors="replace") if proc.stdout else ""
+            out = log_path.read_text("utf-8", errors="replace") if log_path and log_path.exists() else ""
             raise RuntimeError(f"Server exited early ({proc.returncode}) waiting for :{port}{path}:\n{out}")
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
@@ -40,14 +46,7 @@ def _wait_http(port: int, path: str, proc: subprocess.Popen[bytes] | None = None
                 return
         except Exception:
             time.sleep(0.4)
-    out_str = ""
-    if proc is not None and proc.stdout is not None:
-        try:
-            proc.terminate()
-            out_bytes, _ = proc.communicate(timeout=3)
-            out_str = out_bytes.decode("utf-8", errors="replace")
-        except Exception:
-            out_str = ""
+    out_str = log_path.read_text("utf-8", errors="replace") if log_path and log_path.exists() else ""
     raise RuntimeError(f"Timed out waiting for http://127.0.0.1:{port}{path}\n{out_str}")
 
 
@@ -129,26 +128,31 @@ def main() -> int:
         "E2E_BASE_URL": f"http://127.0.0.1:{web_port}",
     }
 
+    api_log_path = tmpdir / "api.log"
+    web_log_path = tmpdir / "web.log"
+    api_log = api_log_path.open("w+b")
+    web_log = web_log_path.open("w+b")
+
     api_proc = subprocess.Popen(  # noqa: S603
         [PY_EXE, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(api_port)],
         cwd=str(API_DIR),
         env=api_env,
-        stdout=subprocess.PIPE,
+        stdout=api_log,
         stderr=subprocess.STDOUT,
     )
     web_proc = subprocess.Popen(  # noqa: S603
         [NPX_EXE, "next", "start", "-H", "127.0.0.1", "-p", str(web_port)],
         cwd=str(WEB_DIR),
         env=web_env,
-        stdout=subprocess.PIPE,
+        stdout=web_log,
         stderr=subprocess.STDOUT,
     )
 
     try:
-        _wait_http(api_port, "/health", api_proc)
-        _wait_http(web_port, "/login", web_proc)
+        _wait_http(api_port, "/health", api_proc, api_log_path)
+        _wait_http(web_port, "/login", web_proc, web_log_path)
         res = subprocess.run(  # noqa: S603
-            [NPX_EXE, "playwright", "test", "--reporter=list"],
+            [NPX_EXE, "playwright", "test", "--reporter=list", *sys.argv[1:]],
             cwd=str(WEB_DIR),
             env=web_env,
         )
@@ -160,6 +164,11 @@ def main() -> int:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        for fh in (web_log, api_log):
+            try:
+                fh.close()
+            except Exception:
+                pass
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
