@@ -98,3 +98,30 @@ All Stage 1 primitives use compound composition (`Object.assign`) or explicit va
    - **Tablet / Compact Desktop (`md`..`xl`, `768px`–`1279px`):** Collapses automatically to a `64px` (`w-16`) icon rail so content retains readable table width.
    - **Phone (`< 768px`):** Sidebar hides into an `Open navigation menu` button (`44×44px` minimum touch target) opening an `Escape`-closable `role="dialog"` drawer.
 4. **Adding a New Page Safely:** Wrap the route in `AppShell` (Stage 2) + `<Page.Frame><Page.Header ... /><Page.Body>...</Page.Body></Page.Frame>`, include `<Head><title>Page Name — SENTINEL</title></Head>`, gate navigation visibility via `hasPermission`, use `DefangedValue` for any IOC/domain/IP/sender string, and verify AA contrast + `axe-core` across dark and light modes.
+
+---
+
+## 5. Motion & View Transitions (Stage 6)
+
+- **React 18.3 Constraint & Progressive Enhancement:** Because `apps/web` is pinned on React `18.3.1` with Next.js 16 Pages Router, React Canary's `<ViewTransition>` component (`vercel-react-view-transitions`) is not used. Instead, [`src/lib/motion/viewTransitions.ts`](../../../apps/web/src/lib/motion/viewTransitions.ts) wraps `document.startViewTransition` behind `supportsViewTransitions()`, `!prefersReducedMotion()`, and a `250ms` failsafe timeout via `withViewTransition()`, alongside `useNewlyArrivedIds` for highlighting newly ingested table rows.
+- **Compositor-Only Keyframes:** [`src/styles/globals.css`](../../../apps/web/src/styles/globals.css) restricts UI animations to compositor properties (`opacity`, `transform`) via `sentinel-enter-panel`, `sentinel-tab-panel`, `sentinel-score-fill`, and `sentinel-row-new`. Decorative infinite pulsing (`animate-pulse`, `animate-bounce`) is prohibited on status indicators and route guards.
+- **Reduced Motion:** Both `@media (prefers-reduced-motion: reduce)` in `globals.css` (reducing animation/transition durations to `<= 0.01ms` and disabling smooth scroll) and `prefersReducedMotion()` in TypeScript enforce immediate state swaps when users prefer reduced motion.
+
+---
+
+## 6. Keyboard Shortcuts Reference
+
+Shortcuts pause automatically whenever focus is inside an editable `<input>`, `<textarea>`, `<select>`, `[contenteditable]`, or an open modal dialog.
+
+| Scope | Key(s) | Action |
+| --- | --- | --- |
+| Global | `Ctrl+K` / `Cmd+K` or `/` | Open Command Palette search across investigations & routes |
+| Global | `g` then `o` | Navigate to Overview (`/`) |
+| Global | `g` then `i` | Navigate to Investigations queue (`/investigations`) |
+| Global | `u` | Open Upload Email (`/investigations/new`, role-gated to `investigations:create`) |
+| Global | `?` | Open Keyboard Shortcuts dialog |
+| Global | `Esc` | Close active dialog, menu, tooltip, or mobile drawer |
+| Queue / DataTable | `f` | Focus queue search input (`#filter-mailbox`) |
+| Queue / DataTable | `j` / `k` | Move row focus down / up inside the table region |
+| Queue / DataTable | `x` | Toggle selection checkbox on focused row |
+| Queue / DataTable | `Enter` | Open focused investigation detail view |

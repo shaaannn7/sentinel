@@ -13,7 +13,7 @@
 
 ## 1. Executive Summary
 
-No exploitably reachable **High** or **Critical** vulnerabilities were identified in the redesigned `apps/web` frontend after fixes applied during Stages 2–7. One **Low / Hardening** item (`DOMPurify.removeAllHooks()` missing `finally` guard on exception) discovered during differential review was remediated directly in [`src/lib/utils/security.ts`](../../apps/web/src/lib/utils/security.ts) and verified via Vitest (`25` files, `104/104` tests) and Playwright live XSS probes (`0` script executions).
+No exploitably reachable **High** or **Critical** vulnerabilities were identified in the redesigned `apps/web` frontend after fixes applied during Stages 2–7. One **Low / Hardening** item (`DOMPurify.removeAllHooks()` missing `finally` guard on exception) discovered during differential review was remediated directly in [`src/lib/utils/security.ts`](../../../apps/web/src/lib/utils/security.ts) and verified via Vitest (`25` files, `104/104` tests) and Playwright live XSS probes (`0` script executions).
 
 | Surface / Control | Verification Method | Result |
 | --- | --- | --- |
@@ -33,14 +33,14 @@ No exploitably reachable **High** or **Critical** vulnerabilities were identifie
 
 ### SEC-01 — Fixed in Stage 7: `DOMPurify.removeAllHooks()` lacked `try/finally` guarantee `[Low — TRUE POSITIVE, Fixed]`
 
-- **Claim:** In [`src/lib/utils/security.ts`](../../apps/web/src/lib/utils/security.ts), `sanitizeAndDefangHtml()` registered a global `afterSanitizeAttributes` hook and called `DOMPurify.removeAllHooks()` after `DOMPurify.sanitize()`. Had `DOMPurify.sanitize()` thrown on malformed input, the hook would stay registered across subsequent sanitizations.
+- **Claim:** In [`src/lib/utils/security.ts`](../../../apps/web/src/lib/utils/security.ts), `sanitizeAndDefangHtml()` registered a global `afterSanitizeAttributes` hook and called `DOMPurify.removeAllHooks()` after `DOMPurify.sanitize()`. Had `DOMPurify.sanitize()` thrown on malformed input, the hook would stay registered across subsequent sanitizations.
 - **Trigger & Root Cause:** Non-try/finally cleanup around global DOMPurify hook registration (`apps/web/src/lib/utils/security.ts:65-154` prior to Stage 7).
 - **Remediation:** Wrapped `DOMPurify.addHook` and `return DOMPurify.sanitize(...)` inside `try { ... } finally { DOMPurify.removeAllHooks(); }` (`apps/web/src/lib/utils/security.ts:65-154`).
 - **Verification:** `npx vitest run` (`104/104`) and Chromium XSS probe (`srcdocHasScript: false`, `srcdocHasJavascriptHref: false`).
 
 ### SEC-02 — Accepted / Baseline Constraint: `script-src 'self' 'unsafe-inline'` in CSP `[Informational — FALSE POSITIVE for Regression]`
 
-- **Claim:** Production `Content-Security-Policy` in [`apps/web/next.config.js:5-7`](../../apps/web/next.config.js) includes `script-src 'self' 'unsafe-inline'`.
+- **Claim:** Production `Content-Security-Policy` in [`apps/web/next.config.js:5-7`](../../../apps/web/next.config.js) includes `script-src 'self' 'unsafe-inline'`.
 - **Verification (`fp-check`):** Differential check confirmed `next.config.js` is byte-identical to pre-redesign `main` (`8252576`), and `apps/web` Next.js Pages Router requires either `'unsafe-inline'` or per-request nonce middleware for hydration boot scripts. Grep across all redesigned files confirmed `0` injected inline `<script>` tags and `0` `dangerouslySetInnerHTML`/`innerHTML`/`eval`/`new Function` sinks. Strict sandboxing inside `SafeEmailBody` (`sandbox=""` + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'...; script-src 'none'">`) remains fully independent and enforced.
 
 ### SEC-03 — Accepted / Deployment Mode Note: `HttpOnly` Cookies Over Local HTTP Loopback & Optional `NEXT_PUBLIC_API_KEY` `[Informational — FALSE POSITIVE]`
@@ -53,7 +53,7 @@ No exploitably reachable **High** or **Critical** vulnerabilities were identifie
 ### SEC-04 — CSV Formula Neutralization (`CWE-1236`) Across Table Exports `[Verified Safe — FALSE POSITIVE]`
 
 - **Claim:** Untrusted email-derived indicator values exported via `Export defanged CSV` (`/indicators`) might trigger formula evaluation in spreadsheet clients.
-- **Verification:** `buildIndicatorsCsv()` in [`src/lib/indicators/aggregate.ts:144-169`](../../apps/web/src/lib/indicators/aggregate.ts) passes every field through `escapeCsvCell()`, prefixing leading `=`, `+`, `-`, `@`, `\t`, or `\r` with `'` and exporting only defanged values (`defangObservable`).
+- **Verification:** `buildIndicatorsCsv()` in [`src/lib/indicators/aggregate.ts:144-169`](../../../apps/web/src/lib/indicators/aggregate.ts) passes every field through `escapeCsvCell()`, prefixing leading `=`, `+`, `-`, `@`, `\t`, or `\r` with `'` and exporting only defanged values (`defangObservable`).
 
 ---
 

@@ -98,7 +98,21 @@ SENTINEL is built around **three surfaces** over one deterministic engine:
 | --- | --- | --- | --- |
 | **Terminal CLI** | [sentinel](sentinel), [cli.py](apps/api/cli.py), [app/cli.py](apps/api/app/cli.py) | **Shipped** | Rich investigations dashboard, local SQLite analysis, folder watcher, `explain`, operational `purge-expired`, JSON/HTML export |
 | **FastAPI Backend & RQ Worker** | [apps/api](apps/api) | **Shipped (Hardened)** | Role-authenticated REST API, bounded MIME parser, Postgres/SQLite store, RQ async worker, advisory `.skops` ML & opt-in AI |
-| **Web Console** | [apps/web](apps/web) | **Shipped (Next.js 16)** | Runtime-proxied console with cookie/OIDC/TOTP sessions, server-filtered queue, SSE updates, interactive graph, sandboxed viewer, and Admin Console |
+| **Web Console** | [apps/web](apps/web) | **Shipped (Next.js 16)** | Tokenized dark/light console (`Triage`, `Investigate`, `Govern`) with cookie/OIDC/TOTP sessions, command palette, URL-filtered queue, 9-tab investigation detail, interactive graph, sandboxed HTML iframe, Brain drift charts, and Admin Console |
+
+### Web Console Showcase
+
+Real Playwright captures (`1440×900`) — see [Web Console Architecture & Benchmarks](docs/architecture/web-console.md), [Design System & Shortcuts](docs/ui/web/DESIGN.md), and [Frontend Security Review](docs/ui/web/SECURITY_REVIEW.md):
+
+| Triage Overview (Dark) | Triage Overview (Light) |
+| --- | --- |
+| ![SENTINEL Overview Dark](docs/images/web/overview-dark.png) | ![SENTINEL Overview Light](docs/images/web/overview-light.png) |
+
+| Investigations Queue | Investigation Detail (Overview & Findings) | Brain & Drift Charts |
+| --- | --- | --- |
+| ![SENTINEL Investigations Queue](docs/images/web/investigations-dark.png) | ![SENTINEL Investigation Detail](docs/images/web/detail-overview-dark.png) | ![SENTINEL Brain & Drift Charts](docs/images/web/brain-charts-dark.png) |
+
+Key shortcuts: `/` or `Ctrl+K` (Command Palette search), `g o` (Overview), `g i` (Investigations), `u` (Upload email), `f` (Queue search), `j`/`k` + `Enter` (Queue navigation), `?` (Shortcuts dialog).
 
 ---
 
@@ -195,7 +209,13 @@ Web frontend checks (Node 20+):
 ```bash
 cd apps/web
 npm ci --legacy-peer-deps
-npm run lint && npm run type-check && npm test
+npm run lint && npm run type-check && npm test && npm run build
+```
+
+Full-stack browser E2E, inline `axe-core` WCAG checks, and visual snapshot regression (isolated local FastAPI + Next.js loopback server; requires Playwright Chromium + Python `apps/api` deps):
+
+```bash
+python3 apps/web/e2e/run_e2e.py
 ```
 
 Running local API against SQLite in explicit opt-in demo mode (localhost only):
