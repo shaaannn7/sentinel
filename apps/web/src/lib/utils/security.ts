@@ -62,7 +62,8 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
       .replace(/on\w+="[^"]*"/gi, '');
   }
 
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  try {
+    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.tagName === 'A') {
       const origHref = node.getAttribute('href') || '';
       node.removeAttribute('href');
@@ -82,7 +83,7 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
     }
   });
 
-  const clean = DOMPurify.sanitize(rawHtml, {
+  return DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS: [
       'a',
       'b',
@@ -147,10 +148,10 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
       'formaction',
     ],
     RETURN_TRUSTED_TYPE: false,
-  });
-
-  DOMPurify.removeAllHooks();
-  return clean;
+    });
+  } finally {
+    DOMPurify.removeAllHooks();
+  }
 }
 
 export function buildSandboxedEmailSrcDoc(

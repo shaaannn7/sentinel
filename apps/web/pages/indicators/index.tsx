@@ -153,7 +153,7 @@ export default function IndicatorsPage() {
   );
 
   const totalInvestigations = listQuery.data?.total ?? 0;
-  const isTruncatedScan = totalInvestigations > loadedDetails.length;
+  const isTruncatedScan = !detailsLoading && totalInvestigations > loadedDetails.length;
   const hasFilters = Boolean(searchQuery.trim() || typeFilter !== 'ALL' || verdictFilter !== 'ALL');
 
   const clearAllFilters = () => {
