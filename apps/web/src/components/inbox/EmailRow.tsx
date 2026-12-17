@@ -1,6 +1,8 @@
 import React from 'react';
-import { Paperclip, Star, ShieldAlert } from 'lucide-react';
+import { Paperclip, ShieldAlert, Star } from 'lucide-react';
 import { InboxEmail } from '../../lib/inbox/types';
+import { RelativeTime } from '../ui/RelativeTime';
+import { cn } from '../ui/cn';
 import ThreatBadge from './ThreatBadge';
 
 interface EmailRowProps {
@@ -16,20 +18,6 @@ export const EmailRow: React.FC<EmailRowProps> = ({
   onSelect,
   onToggleStar,
 }) => {
-  const formatTime = (isoString: string) => {
-    try {
-      const d = new Date(isoString);
-      const now = new Date();
-      const isToday = d.toDateString() === now.toDateString();
-      if (isToday) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      }
-      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    } catch {
-      return '';
-    }
-  };
-
   const isHighThreat = email.riskScore >= 50;
 
   return (
@@ -44,79 +32,72 @@ export const EmailRow: React.FC<EmailRowProps> = ({
         }
       }}
       aria-pressed={isSelected}
-      className={`group relative flex flex-col p-3.5 transition-all cursor-pointer border-b border-border-default/70 outline-none text-left font-sans select-none ${
+      className={cn(
+        'group relative flex flex-col p-3.5 transition-colors cursor-pointer border-b border-line-subtle outline-none text-left select-none border-l-[3px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
         isSelected
-          ? 'bg-[#151D28] border-l-[3px] border-l-accent-cyan shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]'
-          : 'bg-bg-secondary hover:bg-[#121922] hover:border-l-[2px] hover:border-l-border-strong'
-      } ${!email.isRead ? 'font-medium' : 'text-text-secondary'}`}
+          ? 'bg-surface-elevated border-l-accent'
+          : 'bg-surface-raised border-l-transparent hover:bg-surface-elevated/70 hover:border-l-line-strong',
+      )}
     >
-      {/* Top line: Sender + Threat Category + Timestamp */}
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-2 min-w-0">
           {!email.isRead && (
             <span
-              className="w-2 h-2 rounded-full bg-accent-cyan flex-shrink-0 telemetry-beacon"
+              className="w-2 h-2 rounded-full bg-accent shrink-0"
               title="Unread message"
               aria-label="Unread message"
             />
           )}
           <span
-            className={`text-xs truncate font-medium ${
-              !email.isRead ? 'text-text-primary font-bold' : 'text-text-secondary'
-            }`}
+            className={cn(
+              'text-xs truncate',
+              !email.isRead ? 'text-ink-primary font-semibold' : 'text-ink-secondary font-medium',
+            )}
           >
             {email.senderName}
           </span>
           {email.isDemo && (
-            <span className="text-[9px] px-1 py-0.2 rounded bg-bg-primary text-text-muted font-mono border border-border-default flex-shrink-0">
+            <span className="text-xs px-1.5 py-0.5 rounded bg-surface-inset text-ink-muted font-mono border border-line-subtle shrink-0">
               DEMO
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <ThreatBadge category={email.displayCategory} size="sm" />
-          <span className="text-[10px] font-mono text-text-muted whitespace-nowrap">
-            {formatTime(email.date)}
-          </span>
+          <RelativeTime iso={email.date} showTooltip={false} className="text-xs text-ink-muted whitespace-nowrap" />
         </div>
       </div>
 
-      {/* Middle line: Subject + Attachment indicator */}
       <div className="flex items-center gap-2 mb-1">
-        <h4
-          className={`text-xs truncate flex-1 leading-snug ${
-            !email.isRead ? 'text-text-primary font-semibold' : 'text-text-secondary group-hover:text-text-primary'
-          }`}
+        <h3
+          className={cn(
+            'text-sm truncate flex-1 leading-snug',
+            !email.isRead ? 'text-ink-primary font-semibold' : 'text-ink-secondary group-hover:text-ink-primary',
+          )}
         >
           {email.subject}
-        </h4>
+        </h3>
         {email.hasAttachments && (
-          <span title="Contains attachment" className="flex-shrink-0">
-            <Paperclip
-              className="w-3.5 h-3.5 text-accent-cyan"
-              aria-label="Contains attachment"
-            />
+          <span title="Contains attachment" className="shrink-0">
+            <Paperclip className="w-3.5 h-3.5 text-accent" aria-label="Contains attachment" />
           </span>
         )}
       </div>
 
-      {/* Bottom line: Preview snippet + Threat Score badge */}
-      <div className="flex items-center justify-between gap-3 text-xs text-text-muted">
-        <p className="truncate flex-1 text-[11px] leading-relaxed text-text-muted/90">
+      <div className="flex items-center justify-between gap-3 text-xs text-ink-muted">
+        <p className="truncate flex-1 text-xs leading-relaxed text-ink-secondary">
           {email.preview}
         </p>
 
-        <div className="flex items-center gap-2 flex-shrink-0 font-mono">
+        <div className="flex items-center gap-1.5 shrink-0 font-mono">
           {isHighThreat ? (
-            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded bg-rose-950/70 text-rose-300 border border-rose-800 font-bold">
-              <ShieldAlert className="w-3 h-3 text-rose-400" />
+            <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-verdict-malicious-bg text-verdict-malicious-fg border border-verdict-malicious-border font-semibold tabular-nums">
+              <ShieldAlert className="w-3 h-3" aria-hidden="true" />
               <span>{email.riskScore}</span>
             </span>
           ) : (
-            <span className="text-[10px] text-text-muted/80">
-              {email.riskScore} PTS
-            </span>
+            <span className="text-xs text-ink-muted tabular-nums">{email.riskScore}/100</span>
           )}
 
           {onToggleStar && (
@@ -126,12 +107,15 @@ export const EmailRow: React.FC<EmailRowProps> = ({
                 e.stopPropagation();
                 onToggleStar(e, email);
               }}
-              className={`p-1 rounded hover:text-amber-400 transition-colors ${
-                email.isStarred ? 'text-amber-400' : 'text-text-muted opacity-0 group-hover:opacity-100'
-              }`}
+              className={cn(
+                'p-1 rounded min-w-[28px] min-h-[28px] inline-flex items-center justify-center transition-colors',
+                email.isStarred
+                  ? 'text-status-warning-fg'
+                  : 'text-ink-muted opacity-70 hover:text-status-warning-fg hover:opacity-100',
+              )}
               aria-label={email.isStarred ? 'Unstar message' : 'Star message'}
             >
-              <Star className="w-3.5 h-3.5 fill-current" />
+              <Star className={cn('w-3.5 h-3.5', email.isStarred && 'fill-current')} aria-hidden="true" />
             </button>
           )}
         </div>
