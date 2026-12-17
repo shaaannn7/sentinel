@@ -10,19 +10,19 @@ interface StatusBadgeProps {
 }
 
 const verdictColors: Record<VerdictType, string> = {
-  benign: 'bg-accent-green/10 text-accent-green border-accent-green/30',
-  suspicious: 'bg-accent-amber/10 text-accent-amber border-accent-amber/30',
-  phishing: 'bg-accent-red/10 text-accent-red border-accent-red/30',
-  malicious: 'bg-accent-red/15 text-accent-red border-accent-red/40',
-  unknown: 'bg-text-muted/10 text-text-secondary border-text-muted/30',
+  benign: 'bg-verdict-benign-bg text-verdict-benign-fg border-verdict-benign-border',
+  suspicious: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border',
+  phishing: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border',
+  malicious: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border',
+  unknown: 'bg-verdict-unknown-bg text-verdict-unknown-fg border-verdict-unknown-border',
 };
 
 const statusColors: Record<StatusType, string> = {
-  queued: 'bg-accent-purple/10 text-accent-purple border-accent-purple/30',
-  pending: 'bg-text-muted/10 text-text-secondary border-text-muted/30',
-  processing: 'bg-accent-cyan/10 text-accent-cyan border-accent-cyan/30',
-  completed: 'bg-accent-green/10 text-accent-green border-accent-green/30',
-  failed: 'bg-accent-red/10 text-accent-red border-accent-red/30',
+  queued: 'bg-status-info-bg text-status-info-fg border-status-info-border',
+  pending: 'bg-surface-elevated text-ink-secondary border-line-default',
+  processing: 'bg-status-info-bg text-status-info-fg border-status-info-border',
+  completed: 'bg-status-success-bg text-status-success-fg border-status-success-border',
+  failed: 'bg-status-error-bg text-status-error-fg border-status-error-border',
 };
 
 const sizeClasses = {
@@ -32,7 +32,8 @@ const sizeClasses = {
 };
 
 export default function StatusBadge({ label, type, size = 'md' }: StatusBadgeProps) {
-  const colorClass = verdictColors[type as VerdictType] || statusColors[type as StatusType] || verdictColors.unknown;
+  const colorClass =
+    verdictColors[type as VerdictType] || statusColors[type as StatusType] || verdictColors.unknown;
 
   return (
     <span className={`inline-flex items-center font-medium border rounded-full ${sizeClasses[size]} ${colorClass}`}>

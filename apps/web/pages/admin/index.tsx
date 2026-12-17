@@ -158,9 +158,11 @@ export default function AdminConsolePage() {
 
         <Page.Body>
           <div
+            key={activeTab}
             role="tabpanel"
             id={`admin-panel-${activeTab}`}
             aria-labelledby={`admin-tab-${activeTab}`}
+            className="sentinel-tab-panel"
           >
             {activeTab === 'policy' && <TenantSettingsPanel canEdit={canTenantSettings} />}
             {activeTab === 'users' && (

@@ -89,7 +89,7 @@ export function ToastViewport() {
             key={t.id}
             role={t.tone === 'error' ? 'alert' : 'status'}
             className={cn(
-              'flex items-start gap-2.5 rounded-lg border px-3.5 py-3 shadow-elevated text-sm transition-opacity duration-fast motion-reduce:transition-none',
+              'flex items-start gap-2.5 rounded-lg border px-3.5 py-3 shadow-elevated text-sm sentinel-enter-panel',
               box,
             )}
           >

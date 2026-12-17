@@ -180,7 +180,7 @@ function DialogContent({
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'w-full max-w-lg rounded-lg border border-line-default bg-surface-raised text-ink-primary shadow-modal p-6 space-y-4 transition-opacity duration-fast motion-reduce:transition-none',
+          'w-full max-w-lg rounded-lg border border-line-default bg-surface-raised text-ink-primary shadow-modal p-6 space-y-4 sentinel-enter-panel',
           className,
         )}
       >

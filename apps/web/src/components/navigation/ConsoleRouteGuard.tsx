@@ -56,7 +56,7 @@ export function ConsoleRouteGuard({ children }: { children: React.ReactNode }) {
           aria-busy="true"
           className="flex items-center gap-3 rounded-lg border border-line-subtle bg-surface-raised px-5 py-3.5 text-sm text-ink-secondary shadow-subtle"
         >
-          <ShieldCheck className="w-5 h-5 text-accent motion-safe:animate-pulse" aria-hidden="true" />
+          <ShieldCheck className="w-5 h-5 text-accent" aria-hidden="true" />
           <span>Verifying session…</span>
         </div>
       </main>

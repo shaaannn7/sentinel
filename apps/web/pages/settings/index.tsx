@@ -169,9 +169,11 @@ export default function SettingsPage() {
 
         <Page.Body>
           <div
+            key={activeTab}
             role="tabpanel"
             id={`settings-panel-${activeTab}`}
             aria-labelledby={`settings-tab-${activeTab}`}
+            className="sentinel-tab-panel"
           >
             {activeTab === 'general' && (
               <Card>

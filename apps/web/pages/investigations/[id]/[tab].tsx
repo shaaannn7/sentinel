@@ -325,7 +325,7 @@ export default function InvestigationDetailTabPage() {
           </ul>
         </nav>
 
-        <div>
+        <div key={currentTab.id} className="sentinel-tab-panel">
           {currentTab.id === 'overview' && <WhyPanel investigation={investigation} />}
           {currentTab.id === 'email' && <EmailPanel artifact={investigation.artifact} />}
           {currentTab.id === 'authentication' && (

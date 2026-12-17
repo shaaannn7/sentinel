@@ -10,10 +10,10 @@ interface SeverityBadgeProps {
 }
 
 const severityColors: Record<SeverityType, string> = {
-  low: 'bg-accent-green/10 text-accent-green border-accent-green/30',
-  medium: 'bg-accent-amber/10 text-accent-amber border-accent-amber/30',
-  high: 'bg-accent-red/10 text-accent-red border-accent-red/30',
-  critical: 'bg-accent-red/20 text-accent-red border-accent-red/40',
+  low: 'bg-verdict-benign-bg text-verdict-benign-fg border-verdict-benign-border',
+  medium: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border',
+  high: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border',
+  critical: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border',
 };
 
 const sizeClasses = {
@@ -22,27 +22,18 @@ const sizeClasses = {
   lg: 'px-3 py-1.5 text-base',
 };
 
-const dotSize = {
-  sm: 'w-1.5 h-1.5',
-  md: 'w-2 h-2',
-  lg: 'w-2.5 h-2.5',
-};
-
 export default function SeverityBadge({
   label,
   severity,
   size = 'md',
-  showDot = true
+  showDot = true,
 }: SeverityBadgeProps) {
   const colorClass = severityColors[severity];
-  const dotClass = dotSize[size];
 
   return (
     <span className={`inline-flex items-center gap-1.5 font-medium border rounded-full ${sizeClasses[size]} ${colorClass}`}>
-      {showDot && (
-        <span className={`${dotClass} rounded-full ${colorClass.replace('bg-', 'bg-').replace('border-', 'bg-').replace('/10', '/20')}`} />
-      )}
-      {label}
+      {showDot && <span className="w-2 h-2 rounded-full bg-current opacity-80" aria-hidden="true" />}
+      <span>{label}</span>
     </span>
   );
 }

@@ -56,7 +56,10 @@ export function ScoreBar({
         className="relative flex-1 h-2 min-w-[64px] rounded-full bg-surface-inset border border-line-subtle overflow-hidden"
       >
         <div
-          className={cn('h-full rounded-full transition-[width] duration-slow ease-out motion-reduce:transition-none', FILL_CLASSES[variant])}
+          className={cn(
+            'h-full rounded-full sentinel-score-fill transition-[width] duration-slow ease-out motion-reduce:transition-none',
+            FILL_CLASSES[variant],
+          )}
           style={{ width: `${pct}%` }}
         />
         {showThresholds && (

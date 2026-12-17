@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import Link from 'next/link';
 import Router from 'next/router';
+import { useNewlyArrivedIds, withViewTransition } from '../../lib/motion/viewTransitions';
 import type { FeedbackResponse, InvestigationListParams, InvestigationSummary } from '../../lib/api/types';
 import { defangObservable } from '../../lib/utils/security';
 import { Chip, type ChipTone } from '../ui/Chip';
@@ -63,13 +64,14 @@ export function QueueTable({
   emptyAction,
 }: QueueTableProps) {
   const rowIds = investigations.map((row) => row.id);
+  const newlyArrived = useNewlyArrivedIds(rowIds);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedSet.has(id));
 
   const handleActivateRow = (id: string) => {
     const href = `/investigations/${encodeURIComponent(id)}/overview`;
     if (Router && Router.router && typeof Router.push === 'function') {
-      void Router.push(href);
+      void withViewTransition(() => Router.push(href));
     }
   };
 
@@ -131,7 +133,11 @@ export function QueueTable({
             const fbChip = feedbackChipProps(feedbackByInvestigationId.get(row.id), feedbackCapped);
 
             return (
-              <DataTable.Row key={row.id} rowId={row.id}>
+              <DataTable.Row
+                key={row.id}
+                rowId={row.id}
+                className={newlyArrived.has(row.id) ? 'sentinel-row-new' : undefined}
+              >
                 <DataTable.SelectCell rowId={row.id} label={`Select investigation ${row.externalId}`} />
 
                 <DataTable.Cell className="whitespace-nowrap px-2 sm:px-3">

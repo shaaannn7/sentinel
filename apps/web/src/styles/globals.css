@@ -5,7 +5,7 @@
 @tailwind utilities;
 
 :root {
-  /* Legacy compatibility aliases mapped to design tokens until Stage 2-5 migration completes */
+  /* Legacy compatibility aliases retained only for third-party / fallback CSS vars */
   --bg-primary: var(--bg-surface);
   --bg-secondary: var(--bg-surface-raised);
   --bg-tertiary: var(--bg-surface-elevated);
@@ -74,7 +74,7 @@ body {
   background: var(--border-strong);
 }
 
-/* Subtle loading skeleton shimmer */
+/* Subtle compositor-friendly loading shimmer */
 @keyframes sentinel-shimmer {
   0% {
     background-position: -200% 0;
@@ -92,7 +92,72 @@ body {
     var(--bg-surface-raised) 100%
   );
   background-size: 200% 100%;
-  animation: sentinel-shimmer 1.5s infinite;
+  animation: sentinel-shimmer 1.5s var(--ease-standard) infinite;
+}
+
+/* Overlay entrance: short fade + vertical orientation (<200ms) */
+@keyframes sentinel-enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sentinel-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sentinel-score-reveal {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes sentinel-row-highlight {
+  0% {
+    background-color: rgb(var(--accent-rgb) / 0.14);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.sentinel-enter-panel {
+  animation: sentinel-enter-up var(--duration-base) var(--ease-standard) both;
+}
+
+.sentinel-tab-panel {
+  animation: sentinel-fade-in var(--duration-fast) var(--ease-standard) both;
+}
+
+.sentinel-score-fill {
+  transform-origin: left center;
+  animation: sentinel-score-reveal var(--duration-slow) var(--ease-standard) 1;
+}
+
+.sentinel-row-new {
+  animation: sentinel-row-highlight 1.6s var(--ease-standard) 1;
+}
+
+/* Browser View Transitions API cross-fade when supported & enabled */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: var(--duration-fast);
+    animation-timing-function: var(--ease-standard);
+  }
 }
 
 .glass-panel {
@@ -114,7 +179,7 @@ body {
   line-height: 1.1;
 }
 
-/* Respect user motion preferences across all animations */
+/* Respect user motion preferences across all transitions and keyframes */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -123,6 +188,28 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .skeleton {
+    animation: none !important;
+    background: var(--bg-surface-elevated);
+  }
+
+  .sentinel-enter-panel,
+  .sentinel-tab-panel {
+    animation: sentinel-fade-in var(--duration-fast) linear both !important;
+    transform: none !important;
+  }
+
+  .sentinel-score-fill,
+  .sentinel-row-new {
+    animation: none !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }
 
