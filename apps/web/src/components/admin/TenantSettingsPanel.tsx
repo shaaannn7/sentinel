@@ -1,30 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Trash2 } from 'lucide-react';
+import { Shield, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api/client';
+import { Banner } from '../ui/Banner';
+import { Card } from '../ui/Card';
+import { Chip } from '../ui/Chip';
+import { SkeletonText } from '../ui/Skeleton';
+import { useToast } from '../ui/Toast';
+import { ConfirmDialog } from './ConfirmDialog';
 
-export function TenantSettingsPanel() {
+export function TenantSettingsPanel({ canEdit = true }: { canEdit?: boolean }) {
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+
   const { data, isLoading, error } = useQuery({
     queryKey: ['admin', 'tenant', 'settings'],
     queryFn: () => api.tenant.getSettings(),
   });
 
-  const [storeRaw, setStoreRaw] = useState(true);
-  const [allowAi, setAllowAi] = useState(false);
-  const [retentionDays, setRetentionDays] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [draftStoreRaw, setDraftStoreRaw] = useState<boolean | null>(null);
+  const [draftAllowAi, setDraftAllowAi] = useState<boolean | null>(null);
+  const [draftRetention, setDraftRetention] = useState<string | null>(null);
+  const [purgeOpen, setPurgeOpen] = useState(false);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!data) return;
-    const t = setTimeout(() => {
-      setStoreRaw(data.store_raw_email);
-      setAllowAi(Boolean(data.allow_third_party_ai));
-      setRetentionDays(data.retention_days != null ? String(data.retention_days) : '');
-    }, 0);
-    return () => clearTimeout(t);
-  }, [data]);
+  const storeRaw = draftStoreRaw ?? data?.store_raw_email ?? true;
+  const allowAi = draftAllowAi ?? Boolean(data?.allow_third_party_ai);
+  const retentionDays =
+    draftRetention ?? (data?.retention_days != null ? String(data.retention_days) : '');
 
   const updateMutation = useMutation({
     mutationFn: () =>
@@ -35,12 +38,16 @@ export function TenantSettingsPanel() {
       }),
     onSuccess: () => {
       setActionErr(null);
-      setNotice('Tenant governance settings saved.');
+      setDraftStoreRaw(null);
+      setDraftAllowAi(null);
+      setDraftRetention(null);
       void queryClient.invalidateQueries({ queryKey: ['admin', 'tenant', 'settings'] });
+      pushToast({ tone: 'success', title: 'Tenant governance settings saved.' });
     },
     onError: (err) => {
-      setNotice(null);
-      setActionErr(err instanceof ApiError ? `${err.message} (${err.code})` : 'Failed to update settings');
+      setActionErr(
+        err instanceof ApiError ? `${err.message} (${err.code})` : 'Failed to update settings',
+      );
     },
   });
 
@@ -48,69 +55,100 @@ export function TenantSettingsPanel() {
     mutationFn: () => api.tenant.purgeExpired(),
     onSuccess: (res) => {
       setActionErr(null);
-      setNotice(
-        `Purge complete: removed ${res.deleted_investigations} investigations and ${res.deleted_artifacts} artifacts.`,
-      );
+      setPurgeOpen(false);
+      pushToast({
+        tone: 'success',
+        title: `Purge complete: ${res.deleted_investigations} case(s) and ${res.deleted_artifacts} artifact(s) removed.`,
+      });
     },
     onError: (err) => {
-      setNotice(null);
+      setPurgeOpen(false);
       setActionErr(err instanceof ApiError ? `${err.message} (${err.code})` : 'Purge failed');
     },
   });
 
-  if (isLoading) return <p className="text-xs text-text-muted font-mono">Loading tenant settings...</p>;
-  if (error) {
-    const ae = error instanceof ApiError ? error : null;
+  if (isLoading) {
     return (
-      <div role="alert" className="text-xs text-accent-red font-mono">
-        {error.message} {ae?.code ? `(${ae.code})` : ''}
-      </div>
+      <Card>
+        <Card.Body className="p-5">
+          <SkeletonText lines={4} />
+        </Card.Body>
+      </Card>
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="p-5 rounded-xl border border-border-default bg-bg-primary/50 space-y-4">
-        <div className="flex items-center justify-between border-b border-border-default pb-3">
-          <div>
-            <h3 className="text-base font-semibold text-text-primary">Organization Data &amp; AI Policy</h3>
-            <p className="text-xs text-text-muted font-mono">
-              Org: {data?.name} ({data?.slug}) · Global store_raw_email: {String(data?.global_store_raw_email)}
-            </p>
-          </div>
-        </div>
+  if (error) {
+    const ae = error instanceof ApiError ? error : null;
+    return (
+      <Banner tone="error" title="Unable to load tenant policy">
+        {error.message} {ae?.code ? `(${ae.code})` : ''}
+      </Banner>
+    );
+  }
 
-        <label className="flex items-center justify-between p-3 rounded-lg border border-border-default bg-bg-secondary text-xs cursor-pointer">
-          <div>
-            <span className="font-semibold text-text-primary block">Store Raw Email Artifacts</span>
-            <span className="text-text-muted">Retain uploaded .eml/.msg source files inside tenant-isolated storage.</span>
+  const retentionTargetLabel = retentionDays.trim()
+    ? `artifacts older than ${retentionDays.trim()} days`
+    : 'all expired tenant artifacts';
+
+  return (
+    <Card>
+      <Card.Header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <h3 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+            <Shield className="w-4 h-4 text-accent" aria-hidden="true" />
+            <span>Organization Data &amp; AI Policy</span>
+          </h3>
+          <p className="text-xs text-ink-muted font-mono">
+            Org: {data?.name} ({data?.slug}) · Global raw artifact storage:{' '}
+            {String(data?.global_store_raw_email)}
+          </p>
+        </div>
+        <Chip
+          label={allowAi ? 'Opt-in AI Allowed' : 'Zero Third-Party AI Egress'}
+          tone={allowAi ? 'warning' : 'pass'}
+        />
+      </Card.Header>
+
+      <Card.Body className="p-4 sm:p-5 space-y-4">
+        <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-line-subtle bg-surface-inset text-xs cursor-pointer">
+          <div className="space-y-0.5">
+            <span className="text-sm font-medium text-ink-primary block">
+              Store Raw Email Artifacts
+            </span>
+            <span className="text-xs text-ink-secondary block">
+              Retain uploaded .eml/.msg source files inside tenant-isolated storage.
+            </span>
           </div>
           <input
             type="checkbox"
+            disabled={!canEdit}
             checked={storeRaw}
-            onChange={(e) => setStoreRaw(e.target.checked)}
-            className="rounded border-border-strong bg-bg-primary text-accent-cyan"
+            onChange={(e) => setDraftStoreRaw(e.target.checked)}
+            className="w-4 h-4 rounded border-line-control bg-surface-raised text-accent focus:ring-2 focus:ring-focus-ring"
           />
         </label>
 
-        <label className="flex items-center justify-between p-3 rounded-lg border border-border-default bg-bg-secondary text-xs cursor-pointer">
-          <div>
-            <span className="font-semibold text-text-primary block">Allow Third-Party AI Egress (Opt-in)</span>
-            <span className="text-text-muted">
-              Disabled by default. When enabled, analysts may explicitly trigger bounded LLM forensic narration via external providers.
+        <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-line-subtle bg-surface-inset text-xs cursor-pointer">
+          <div className="space-y-0.5">
+            <span className="text-sm font-medium text-ink-primary block">
+              Allow Third-Party AI Egress (Opt-in)
+            </span>
+            <span className="text-xs text-ink-secondary block">
+              Disabled by default. When enabled, authorized analysts may explicitly trigger bounded LLM forensic narration via external providers.
             </span>
           </div>
           <input
             type="checkbox"
             aria-label="Allow Third-Party AI Egress"
+            disabled={!canEdit}
             checked={allowAi}
-            onChange={(e) => setAllowAi(e.target.checked)}
-            className="rounded border-border-strong bg-bg-primary text-accent-cyan"
+            onChange={(e) => setDraftAllowAi(e.target.checked)}
+            className="w-4 h-4 rounded border-line-control bg-surface-raised text-accent focus:ring-2 focus:ring-focus-ring"
           />
         </label>
 
-        <div className="text-xs max-w-xs">
-          <label htmlFor="retention-days" className="block text-text-secondary font-medium mb-1">
+        <div className="max-w-xs space-y-1.5">
+          <label htmlFor="retention-days" className="block text-xs font-medium text-ink-secondary">
             Data Retention Window (Days, blank = indefinite)
           </label>
           <input
@@ -118,37 +156,51 @@ export function TenantSettingsPanel() {
             type="number"
             min={1}
             max={3650}
+            disabled={!canEdit}
             value={retentionDays}
-            onChange={(e) => setRetentionDays(e.target.value)}
+            onChange={(e) => setDraftRetention(e.target.value)}
             placeholder="90"
-            className="w-full rounded border border-border-default bg-bg-secondary px-3 py-1.5 font-mono text-text-primary"
+            className="w-full min-h-[38px] rounded-md border border-line-control bg-surface-inset px-3 py-1.5 font-mono text-sm text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring disabled:opacity-60"
           />
         </div>
 
-        {notice && <p role="status" className="text-xs text-accent-green font-mono">{notice}</p>}
-        {actionErr && <p role="alert" className="text-xs text-accent-red font-mono">{actionErr}</p>}
+        {actionErr && (
+          <Banner tone="error" title="Policy update failed">
+            {actionErr}
+          </Banner>
+        )}
 
-        <div className="flex flex-wrap items-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-line-subtle">
           <button
             type="button"
             onClick={() => updateMutation.mutate()}
-            disabled={updateMutation.isPending}
-            className="px-4 py-2 rounded-lg bg-accent-cyan text-bg-primary font-semibold text-xs disabled:opacity-50"
+            disabled={!canEdit || updateMutation.isPending}
+            className="min-h-[38px] px-4 py-1.5 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover transition-colors disabled:opacity-50"
           >
-            {updateMutation.isPending ? 'Saving...' : 'Save Tenant Policy'}
+            {updateMutation.isPending ? 'Saving…' : 'Save Tenant Policy'}
           </button>
 
           <button
             type="button"
-            onClick={() => purgeMutation.mutate()}
-            disabled={purgeMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-accent-red/30 bg-accent-red/10 text-accent-red font-semibold text-xs disabled:opacity-50"
+            onClick={() => setPurgeOpen(true)}
+            disabled={!canEdit || purgeMutation.isPending}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-md border border-verdict-malicious-border bg-verdict-malicious-bg text-verdict-malicious-fg font-semibold text-xs hover:opacity-90 transition-opacity disabled:opacity-50"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            {purgeMutation.isPending ? 'Purging...' : 'Run Expired Retention Purge'}
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{purgeMutation.isPending ? 'Purging…' : 'Run Expired Retention Purge'}</span>
           </button>
         </div>
-      </div>
-    </div>
+      </Card.Body>
+
+      <ConfirmDialog
+        open={purgeOpen}
+        onOpenChange={setPurgeOpen}
+        title={`Purge ${retentionTargetLabel} for ${data?.name || 'tenant'}?`}
+        description="This permanently deletes investigation records and raw email artifacts past the configured retention threshold. This operation is recorded in the audit ledger and cannot be undone."
+        confirmLabel="Confirm Retention Purge"
+        pending={purgeMutation.isPending}
+        onConfirm={() => purgeMutation.mutateAsync()}
+      />
+    </Card>
   );
 }
