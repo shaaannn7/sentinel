@@ -1,0 +1,15 @@
+ SENTINEL Brain ML & Threat Memory
+  Trained At              2026-12-02T05:33:40Z  
+  Accuracy                0.9961 (99.61%)       
+  Macro F1                0.9961                
+  Train / Test            10200 / 1800          
+  Features                80                    
+  Threat Senders          4                     
+  Threat Domains          3                     
+  Threat URLs             1                     
+
+  Class            Precision        Recall            F1  
+  BENIGN               0.993         0.991         0.992  
+  SUSPICIOUS           0.991         0.993         0.992  
+  PHISHING             1.000         1.000         1.000  
+  MALICIOUS            1.000         1.000         1.000  

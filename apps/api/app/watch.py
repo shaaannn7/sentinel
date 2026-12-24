@@ -1,54 +1,41 @@
-"""
-SENTINEL — Watch Mode
-======================
-Monitors a folder for new .eml files and automatically analyzes them.
-
-Usage
------
-  ./sentinel watch ~/Downloads/emails/
-  ./sentinel watch /var/mail/suspicious/ --alert-only PHISHING,MALICIOUS
-  ./sentinel watch . --theme cyberpunk --sound
-
-Features
---------
-  • Real-time folder monitoring via watchdog inotify
-  • Instant Rich notification panel on new file detection
-  • Full brain + deterministic analysis pipeline
-  • Alert filtering (only show PHISHING or MALICIOUS if --alert-only)
-  • Live statistics panel (total analyzed, threats found, safe count)
-  • Optional sound bell on threat detection
-  • Graceful Ctrl+C exit with summary
-"""
+"""Real-time folder watch mode with safe text rendering and live heartbeat."""
 
 from __future__ import annotations
 
+import signal
 import sys
-import time
 import threading
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Set, Optional
+from typing import Deque, Optional, Set, Tuple
 
-# ── Rich imports ─────────────────────────────────────────────────────────────
-from rich.console import Console
-from rich.panel import Panel
-from rich.table import Table
+from rich.console import Console, Group
+from rich.live import Live
+from rich.rule import Rule
 from rich.text import Text
-from rich import box
 
-console = Console()
-err_console = Console(stderr=True)
+from sentinel_cli.ui.components.verdict_card import verdict_symbol_and_style
+from sentinel_cli.ui.console import create_consoles, restore_terminal_state, should_animate
+from sentinel_cli.ui.glyphs import get_glyphs
+from sentinel_cli.ui.layout import truncate_text
+from sentinel_cli.ui.safe import safe_str
+from sentinel_cli.ui.theme import ThemePalette, get_theme
+
+console, err_console = create_consoles()
 
 
 class WatchStats:
-    def __init__(self):
-        self.total     = 0
-        self.threats   = 0
-        self.safe      = 0
+    def __init__(self) -> None:
+        self.total = 0
+        self.threats = 0
+        self.safe = 0
         self.suspicious = 0
-        self.lock       = threading.Lock()
+        self.lock = threading.Lock()
+        self.feed: Deque[Tuple[str, str, str, int, str]] = deque(maxlen=15)
 
-    def record(self, verdict: str):
+    def record(self, verdict: str, *, filename: str = "", score: int = 0, ts: str = "") -> None:
         with self.lock:
             self.total += 1
             if verdict in ("PHISHING", "MALICIOUS"):
@@ -57,79 +44,138 @@ class WatchStats:
                 self.suspicious += 1
             else:
                 self.safe += 1
+            if filename:
+                self.feed.appendleft((ts, filename, verdict, score, ""))
+
+
+def _resolve_palette(theme: dict | ThemePalette | None) -> ThemePalette:
+    if isinstance(theme, ThemePalette):
+        return theme
+    return get_theme("default")
+
+
+def _build_watch_view(
+    watch_path: Path,
+    stats: WatchStats,
+    pal: ThemePalette,
+    *,
+    pulse: bool = True,
+    max_width: int = 80,
+) -> Group:
+    g = get_glyphs()
+    dot_style = f"bold {pal.get('ok')}" if pulse else pal.get("text.muted")
+    header = Text(" ")
+    header.append(g.bullet, style=dot_style)
+    header.append(" SENTINEL Watch  ", style=f"bold {pal.get('accent')}")
+    header.append(truncate_text(safe_str(str(watch_path), defang=False), max(20, max_width - 42)), style=pal.get("text.secondary"))
+
+    counters = Text(" ")
+    counters.append(f"Scanned: {stats.total}   ", style=pal.get("text.primary"))
+    counters.append(f"Threats: {stats.threats}   ", style=pal.get("verdict.malicious"))
+    counters.append(f"Suspicious: {stats.suspicious}   ", style=pal.get("verdict.suspicious"))
+    counters.append(f"Safe: {stats.safe}", style=pal.get("verdict.benign"))
+
+    rows: list[Text] = [header, counters, Rule(style=pal.get("border.subtle"))]
+    with stats.lock:
+        snapshot = list(stats.feed)
+    if not snapshot:
+        rows.append(Text(" Waiting for .eml files... (Ctrl-C to stop)", style=pal.get("text.muted")))
+    else:
+        for ts, fname, verdict, score, _ in snapshot:
+            sym, label, style = verdict_symbol_and_style(verdict, theme=pal, glyphs=g)
+            r = Text(" ")
+            r.append(f"[{ts}] ", style=pal.get("text.muted"))
+            r.append(f"{sym} {label:<10} ", style=style)
+            r.append(f"{score:>3}/100  ", style=pal.get("text.primary"))
+            r.append(truncate_text(safe_str(fname, defang=False), max(16, max_width - 34)), style=pal.get("text.secondary"))
+            rows.append(r)
+    return Group(*rows)
 
 
 def run_watch(
-    folder:     str | Path,
+    folder: str | Path,
     alert_only: Set[str] | None = None,
-    theme:      dict | None     = None,
-    sound:      bool            = False,
-    recursive:  bool            = False,
-):
-    """
-    Start watching a folder. Blocks until Ctrl+C.
-
-    Parameters
-    ----------
-    folder     : directory to watch
-    alert_only : only print results for these verdicts (e.g. {"PHISHING","MALICIOUS"})
-    theme      : Rich color theme dict (from get_theme())
-    sound      : ring terminal bell on threat detection
-    recursive  : watch subdirectories too
-    """
+    theme: dict | ThemePalette | None = None,
+    sound: bool = False,
+    recursive: bool = False,
+) -> None:
+    """Start watching a folder for .eml files until SIGINT/SIGTERM."""
+    from watchdog.events import FileCreatedEvent, FileMovedEvent, FileSystemEventHandler
     from watchdog.observers import Observer
-    from watchdog.events    import FileSystemEventHandler, FileCreatedEvent, FileMovedEvent
 
     watch_path = Path(folder).expanduser().resolve()
+    pal = _resolve_palette(theme)
+    g = get_glyphs()
+
     if not watch_path.is_dir():
-        err_console.print(f"[bold red]Error:[/] '{watch_path}' is not a directory.")
+        err_console.print(
+            f"[{pal.get('error')}]{g.cross} Cannot watch '{watch_path}': directory not found. "
+            "Pass an existing folder path.[/]"
+        )
         sys.exit(1)
 
-    t = theme or _default_theme()
-    bx = box.ROUNDED
     stats = WatchStats()
-    seen: Set[str] = set()   # avoid double-processing on some filesystems
+    seen: Set[str] = set()
+    stop_event = threading.Event()
+    animate = should_animate()
 
-    _print_watch_banner(watch_path, alert_only, t, bx)
+    def _on_signal(_signum, _frame) -> None:
+        stop_event.set()
+
+    prev_int = signal.getsignal(signal.SIGINT)
+    prev_term = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
 
     class Handler(FileSystemEventHandler):
-        def on_created(self, event):
-            if not isinstance(event, FileCreatedEvent):
-                return
-            _handle_new_file(Path(event.src_path), stats, seen, alert_only, t, bx, sound)
+        def on_created(self, event) -> None:
+            if isinstance(event, FileCreatedEvent):
+                _handle_new_file(Path(event.src_path), stats, seen, alert_only, pal, None, sound)
 
-        def on_moved(self, event):
-            if not isinstance(event, FileMovedEvent):
-                return
-            _handle_new_file(Path(event.dest_path), stats, seen, alert_only, t, bx, sound)
+        def on_moved(self, event) -> None:
+            if isinstance(event, FileMovedEvent):
+                _handle_new_file(Path(event.dest_path), stats, seen, alert_only, pal, None, sound)
 
     observer = Observer()
     observer.schedule(Handler(), str(watch_path), recursive=recursive)
     observer.start()
 
-    console.print(
-        f"[{t['success']}]Watching[/] [{t['accent']}]{watch_path}[/] "
-        f"[{t['muted']}](Press Ctrl+C to stop)[/]\n"
-    )
-
     try:
-        while True:
-            time.sleep(0.5)
-    except KeyboardInterrupt:
+        if animate:
+            pulse = True
+            with Live(
+                _build_watch_view(watch_path, stats, pal, pulse=pulse, max_width=console.width),
+                console=console,
+                refresh_per_second=4,
+                transient=False,
+            ) as live:
+                while not stop_event.is_set():
+                    stop_event.wait(0.8)
+                    pulse = not pulse
+                    live.update(_build_watch_view(watch_path, stats, pal, pulse=pulse, max_width=console.width))
+        else:
+            console.print(f"[{pal.get('accent')}]{g.bullet} Watching {safe_str(str(watch_path), defang=False)} (Ctrl-C to stop)[/]")
+            while not stop_event.is_set():
+                stop_event.wait(0.5)
+    finally:
         observer.stop()
-        observer.join()
-        _print_watch_summary(stats, t, bx)
+        observer.join(timeout=2.0)
+        signal.signal(signal.SIGINT, prev_int)
+        signal.signal(signal.SIGTERM, prev_term)
+        restore_terminal_state()
+        _print_watch_summary(stats, pal, None)
 
 
 def _handle_new_file(
-    path:       Path,
-    stats:      WatchStats,
-    seen:       Set[str],
+    path: Path,
+    stats: WatchStats,
+    seen: Set[str],
     alert_only: Set[str] | None,
-    t:          dict,
+    t: dict | ThemePalette,
     bx,
-    sound:      bool,
-):
+    sound: bool,
+) -> None:
+    _ = bx
     if path.suffix.lower() != ".eml":
         return
     key = str(path)
@@ -137,79 +183,46 @@ def _handle_new_file(
         return
     seen.add(key)
 
-    # Small delay to let the file finish writing
     time.sleep(0.3)
     if not path.exists():
         return
 
+    pal = _resolve_palette(t)
+    g = get_glyphs()
     ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+    safe_name = safe_str(path.name, defang=False)
 
     try:
-        verdict, risk_score, confidence, explanation, elapsed = _analyse_file(path)
+        verdict, risk_score, _confidence, explanation, elapsed = _analyse_file(path)
     except Exception as exc:
-        console.print(
-            f"[{t['muted']}][{ts}][/] [{t['danger']}]ERROR[/] {path.name}: {exc}"
+        err_console.print(
+            f"[{pal.get('text.muted')}][{ts}][/] [{pal.get('error')}]{g.cross} ERROR[/] "
+            f"{safe_name}: {safe_str(exc, defang=True)}"
         )
         return
 
-    stats.record(verdict)
+    stats.record(verdict, filename=safe_name, score=risk_score, ts=ts)
 
-    # Filter if alert_only is set
     if alert_only and verdict not in alert_only:
-        console.print(
-            f"[{t['muted']}][{ts}] {path.name} → {verdict} (score {risk_score}) — suppressed[/]"
-        )
         return
 
-    # Colour the verdict
-    verdict_colour = {
-        "MALICIOUS":  t["danger"],
-        "PHISHING":   t["danger"],
-        "SUSPICIOUS": t["warning"],
-        "BENIGN":     t["success"],
-    }.get(verdict, t["text"])
+    if not should_animate():
+        sym, label, style = verdict_symbol_and_style(verdict, theme=pal, glyphs=g)
+        console.print(
+            f"[{pal.get('text.muted')}][{ts}][/] [{style}]{sym} {label}[/] "
+            f"{risk_score}/100  {safe_name}  ({elapsed}ms)  "
+            f"[{pal.get('text.muted')}]{truncate_text(safe_str(explanation, defang=True), 80)}[/]"
+        )
 
-    # Emoji badge
-    badge = {
-        "MALICIOUS":  "☣  MALICIOUS",
-        "PHISHING":   "🎣 PHISHING",
-        "SUSPICIOUS": "⚠  SUSPICIOUS",
-        "BENIGN":     "✓  BENIGN",
-    }.get(verdict, verdict)
-
-    panel_content = (
-        f"[bold]File:[/]    {path.name}\n"
-        f"[bold]Verdict:[/] [{verdict_colour} bold]{badge}[/]\n"
-        f"[bold]Score:[/]   {risk_score}/100  [{t['muted']}]({confidence} confidence)[/]\n"
-        f"[bold]Brain:[/]   [{t['muted']}]{explanation[:120]}{'…' if len(explanation) > 120 else ''}[/]\n"
-        f"[bold]Time:[/]    {elapsed}ms"
-    )
-
-    console.print(Panel(
-        panel_content,
-        title=f"[{t['primary']}][{ts}] New Email Detected[/]",
-        border_style=verdict_colour if verdict in ("MALICIOUS", "PHISHING") else t["primary"],
-        box=bx,
-    ))
-
-    # Sound bell on threat
     if sound and verdict in ("MALICIOUS", "PHISHING"):
         console.bell()
-
-    # Live stats line
-    console.print(
-        f"  [{t['muted']}]Stats → Total: {stats.total}  "
-        f"[{t['danger']}]Threats: {stats.threats}[/]  "
-        f"[{t['warning']}]Suspicious: {stats.suspicious}[/]  "
-        f"[{t['success']}]Safe: {stats.safe}[/][/]\n"
-    )
 
 
 def _analyse_file(path: Path):
     """Run deterministic analysis and advisory brain enrichment on an .eml file."""
     from app.core.config import settings
-    from app.services.email_parser.parser import parse_email
     from app.services.analysis.orchestrator import run as run_deterministic_analysis
+    from app.services.email_parser.parser import parse_email
 
     t0 = time.perf_counter()
     raw = path.read_bytes()
@@ -224,35 +237,19 @@ def _analyse_file(path: Path):
     return score.verdict, int(score.score), score.confidence, explanation, elapsed
 
 
-def _print_watch_banner(path, alert_only, t, bx):
-    title = f"[{t['primary']} bold]👁  SENTINEL Watch Mode[/]"
-    body  = (
-        f"[bold]Watching:[/]    [{t['accent']}]{path}[/]\n"
-        f"[bold]Filter:[/]      "
-        + (f"[{t['warning']}]{', '.join(sorted(alert_only))}[/]" if alert_only else f"[{t['success']}]All verdicts[/]")
-        + f"\n[bold]Action:[/]      Analyze every new .eml file automatically\n"
-        f"[{t['muted']}]Drop .eml files into the folder and Sentinel will analyze them in real-time.[/]"
+def _print_watch_summary(stats: WatchStats, t: dict | ThemePalette, bx) -> None:
+    _ = bx
+    pal = _resolve_palette(t)
+    g = get_glyphs()
+    console.print(
+        f"\n[{pal.get('text.primary')}]Watch summary:[/] "
+        f"total={stats.total}  "
+        f"[{pal.get('verdict.malicious')}]{g.up} threats={stats.threats}[/]  "
+        f"[{pal.get('verdict.suspicious')}]{g.bullet} suspicious={stats.suspicious}[/]  "
+        f"[{pal.get('verdict.benign')}]{g.check} safe={stats.safe}[/]"
     )
-    console.print(Panel(body, title=title, border_style=t["primary"], box=bx))
-
-
-def _print_watch_summary(stats, t, bx):
-    console.print()
-    tbl = Table(box=bx, border_style=t["primary"], show_header=False)
-    tbl.add_column("", style=f"bold {t['accent']}", width=18)
-    tbl.add_column("", style=t["text"])
-    tbl.add_row("Total analyzed",  str(stats.total))
-    tbl.add_row("☣  Threats",      f"[{t['danger']} bold]{stats.threats}[/]")
-    tbl.add_row("⚠  Suspicious",   f"[{t['warning']}]{stats.suspicious}[/]")
-    tbl.add_row("✓  Safe",         f"[{t['success']}]{stats.safe}[/]")
-    console.print(Panel(tbl, title=f"[{t['primary']} bold]Watch Session Summary[/]",
-                        border_style=t["primary"], box=bx))
 
 
 def _default_theme() -> dict:
     """Minimal theme fallback if called outside CLI context."""
-    return {
-        "primary": "cyan",  "accent": "bright_cyan", "text": "white",
-        "success": "green", "warning": "yellow",      "danger": "red",
-        "muted":   "bright_black",
-    }
+    return dict(get_theme("default").tokens)

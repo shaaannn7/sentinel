@@ -1,0 +1,16 @@
+ INV-DFA326EE ● attachment-risk.eml ● 362 B   analyzed in 0.02 s
+ billing@example.test › Invoice
+
+ ▲ MALICIOUS   30/100  ██████▋░░░░░░░░░░░░░░░   confidence: medium (67%)
+
+ Why
+   ✗ Executable extension detected in attachment filename.   +20
+   ! Double extension observed in attachment filename.      +15
+   ● Payment-related request language observed.             +5
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ○ unknown   DKIM ○ unknown   DMARC ○ unknown
+ Delivery         none
+ Attachments      invoice.pdf.exe (suspicious)
+ Indicators (3)   example.test  ●  +2 more
+
+ ▸ sentinel view INV-DFA326EE --full    ▸ sentinel explain --inv INV-DFA326EE

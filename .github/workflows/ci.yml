@@ -24,7 +24,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: 'pip'
 
       - name: Install hash-locked dependencies and tooling
         run: |
@@ -129,6 +128,36 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  semgrep-gmail:
+    name: Semgrep Gmail Security Invariants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Semgrep
+        run: python -m pip install --no-cache-dir semgrep
+
+      - name: Test custom Gmail Semgrep rules
+        run: |
+          for rule in .semgrep/*.yaml; do
+            target="${rule%.yaml}.py"
+            semgrep --metrics=off --test --config "$rule" "$target"
+          done
+
+      - name: Scan Gmail modules for policy regressions
+        run: |
+          semgrep --metrics=off --error --config .semgrep/ \
+            apps/api/app/integrations/gmail \
+            apps/api/sentinel_cli/commands/gmail_cmd.py \
+            apps/api/app/models/gmail.py \
+            apps/api/alembic/versions/20261213_0007_gmail_cli_accounts.py \
+            apps/api/app/tests/test_gmail_cli_security.py
 
   infra-validation:
     name: Docker Compose & Helm Security Verification

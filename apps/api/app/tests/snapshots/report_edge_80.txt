@@ -1,0 +1,14 @@
+ INV-EDGE0002 ● phishing-like.eml ● 2.1 KB
+ notice@paypa1-example.test › Unicode & long XXXXXXXXXXXXXXXXXXXX...
+
+ ✓ BENIGN       0/100  ░░░░░░░░░░░░░░   confidence: high (88%)
+
+ Why
+   ✓ No threat indicators triggered
+────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         mx1.corp.example → inbox.corp.example  2 hops ● 4.0 s
+ Attachments      invoice.pdf.exe (suspicious)
+ Indicators (1)   hxxps://203[.]0[.]113[.]9/login
+
+ ▸ sentinel view INV-EDGE0002 --full    ▸ sentinel explain --inv INV-EDGE0002

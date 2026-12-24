@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -57,6 +57,19 @@ class Investigation(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dlq_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(32), default="upload", server_default="upload", nullable=False, index=True
+    )
+    gmail_account_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("gmail_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    gmail_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    gmail_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    gmail_label_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    gmail_internal_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -94,4 +107,15 @@ class Investigation(Base):
     )
     analysis_stages: Mapped[list["AnalysisStage"]] = relationship(
         "AnalysisStage", cascade="all, delete-orphan", order_by="AnalysisStage.started_at"
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_investigations_gmail_account_msg",
+            "gmail_account_id",
+            "gmail_message_id",
+            unique=True,
+            sqlite_where=text("gmail_account_id IS NOT NULL AND gmail_message_id IS NOT NULL"),
+            postgresql_where=text("gmail_account_id IS NOT NULL AND gmail_message_id IS NOT NULL"),
+        ),
     )
