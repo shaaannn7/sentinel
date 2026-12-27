@@ -2,7 +2,7 @@
 fastapi==0.135.3
 uvicorn==0.38.0
 sqlalchemy==2.0.48
-psycopg2-binary==2.9.11
+psycopg2-binary==2.9.13
 redis==6.4.0
 rq==3.0.1
 cryptography==51.0.1
