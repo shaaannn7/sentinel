@@ -7,7 +7,7 @@ redis==6.4.0
 rq==3.0.1
 cryptography==51.0.1
 pydantic==2.13.4
-pydantic-settings==2.14.2
+pydantic-settings==2.16.4
 python-multipart==0.0.34
 alembic==1.18.4
 httpx==0.28.1
