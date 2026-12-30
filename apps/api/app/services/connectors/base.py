@@ -107,7 +107,7 @@ def validate_connector_endpoint(
         raise ValueError("Connector endpoints must use https://")
     if allowed_hosts is not None and host not in allowed_hosts:
         raise ValueError(f"Connector endpoint host {host!r} is not in allowed provider allowlist")
-    if not is_safe_url(cleaned):
+    if not is_safe_url(cleaned, resolve_dns=True):
         raise ValueError("Connector endpoint URL targets a blocked or private network address")
     return cleaned
 
