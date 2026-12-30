@@ -131,7 +131,7 @@ export default function InvestigationTable({
                 </DataTable.Cell>
 
                 <DataTable.Cell className="hidden sm:table-cell whitespace-nowrap">
-                  <Chip label={row.status} tone={toneForStatus(row.status)} />
+                  <Chip label={row.status} tone={toneForStatus(row.status)} variant="dot" />
                 </DataTable.Cell>
 
                 <DataTable.Cell align="right" className="hidden lg:table-cell whitespace-nowrap">

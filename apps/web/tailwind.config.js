@@ -85,6 +85,9 @@ module.exports = {
           DEFAULT: 'rgb(var(--accent-rgb) / <alpha-value>)',
           hover: 'rgb(var(--accent-hover-rgb) / <alpha-value>)',
           fg: 'rgb(var(--accent-fg-rgb) / <alpha-value>)',
+          fill: 'rgb(var(--accent-fill-rgb) / <alpha-value>)',
+          'fill-hover': 'rgb(var(--accent-fill-hover-rgb) / <alpha-value>)',
+          'fill-fg': 'rgb(var(--accent-fill-fg-rgb) / <alpha-value>)',
           /* Backwards-compatible legacy aliases mapped onto semantic tokens */
           primary: 'rgb(var(--accent-rgb) / <alpha-value>)',
           cyan: 'rgb(var(--accent-rgb) / <alpha-value>)',
@@ -94,6 +97,11 @@ module.exports = {
           green: 'rgb(var(--verdict-benign-accent-rgb) / <alpha-value>)',
           red: 'rgb(var(--verdict-malicious-accent-rgb) / <alpha-value>)',
           purple: 'rgb(var(--accent-rgb) / <alpha-value>)',
+        },
+        chart: {
+          1: 'rgb(var(--chart-1-rgb) / <alpha-value>)',
+          2: 'rgb(var(--chart-2-rgb) / <alpha-value>)',
+          3: 'rgb(var(--chart-3-rgb) / <alpha-value>)',
         },
 
         /* Backwards-compatible legacy palette keys (migrated out in Stages 2-5) */

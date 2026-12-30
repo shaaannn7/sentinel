@@ -53,11 +53,11 @@ export function ScoreBar({
         aria-valuemax={safeMax}
         aria-valuenow={Math.round(clamped)}
         aria-valuetext={`${Math.round(clamped)} out of ${safeMax}`}
-        className="relative flex-1 h-2 min-w-[64px] rounded-full bg-surface-inset border border-line-subtle overflow-hidden"
+        className="relative flex-1 h-1.5 min-w-[64px] rounded-sm bg-surface-elevated overflow-hidden"
       >
         <div
           className={cn(
-            'h-full rounded-full sentinel-score-fill transition-[width] duration-slow ease-out motion-reduce:transition-none',
+            'h-full rounded-sm sentinel-score-fill transition-[width] duration-slow ease-out motion-reduce:transition-none',
             FILL_CLASSES[variant],
           )}
           style={{ width: `${pct}%` }}
@@ -71,7 +71,7 @@ export function ScoreBar({
         )}
       </div>
       {showValue && (
-        <span className="font-mono text-xs font-semibold text-ink-primary tabular-nums whitespace-nowrap">
+        <span className="text-xs font-semibold text-ink-primary tabular-nums whitespace-nowrap">
           {Math.round(clamped)}
           <span className="text-ink-muted font-normal">/{safeMax}</span>
         </span>

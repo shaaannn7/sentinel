@@ -125,7 +125,7 @@ export const EmailReadingPane: React.FC<EmailReadingPaneProps> = ({ email, onBac
           {email.investigationId && (
             <Link
               href={`/investigations/${encodeURIComponent(email.investigationId)}/overview`}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-md bg-accent-fill text-accent-fill-fg font-semibold text-xs hover:bg-accent-fill-hover transition-colors"
             >
               <span>Deep Forensics</span>
               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />

@@ -67,7 +67,7 @@ export function ConsoleFrame({
     <div className={cn('min-h-screen bg-surface text-ink-primary flex flex-col font-sans', className)}>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-toast focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-fg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-toast focus:rounded-md focus:bg-accent-fill focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-fill-fg"
       >
         Skip to main content
       </a>
@@ -75,33 +75,33 @@ export function ConsoleFrame({
       {/* Tablet Icon Rail (md..xl: 768px-1279px) */}
       <aside
         aria-label="Compact navigation"
-        className="hidden md:flex xl:hidden flex-col w-16 bg-surface-raised border-r border-line-subtle fixed inset-y-0 left-0 z-sidebar"
+        className="hidden md:flex xl:hidden flex-col w-14 bg-surface-raised border-r border-line-subtle fixed inset-y-0 left-0 z-sidebar"
       >
-        <div className="h-14 px-2 border-b border-line-subtle flex items-center justify-center shrink-0">
+        <div className="h-12 px-2 border-b border-line-subtle flex items-center justify-center shrink-0">
           {brandCompact || brand}
         </div>
-        <div className="flex-1 overflow-y-auto px-2 py-3">{sidebarContent(true)}</div>
+        <div className="flex-1 overflow-y-auto px-1.5 py-2.5">{sidebarContent(true)}</div>
         {sidebarFooter && (
-          <div className="p-2 border-t border-line-subtle shrink-0">{sidebarFooter(true)}</div>
+          <div className="p-1.5 border-t border-line-subtle shrink-0">{sidebarFooter(true)}</div>
         )}
       </aside>
 
       {/* Desktop Full Sidebar (xl+: >=1280px) */}
       <aside
         aria-label="Primary sidebar"
-        className="hidden xl:flex flex-col w-64 bg-surface-raised border-r border-line-subtle fixed inset-y-0 left-0 z-sidebar"
+        className="hidden xl:flex flex-col w-[260px] bg-surface-raised border-r border-line-subtle fixed inset-y-0 left-0 z-sidebar"
       >
-        <div className="h-14 px-4 border-b border-line-subtle flex items-center shrink-0">
+        <div className="h-12 px-3.5 border-b border-line-subtle flex items-center shrink-0">
           {brand}
         </div>
-        <div className="flex-1 overflow-y-auto px-3 py-3">{sidebarContent(false)}</div>
+        <div className="flex-1 overflow-y-auto px-2 py-2.5">{sidebarContent(false)}</div>
         {sidebarFooter && (
-          <div className="p-3 border-t border-line-subtle shrink-0">{sidebarFooter(false)}</div>
+          <div className="p-2 border-t border-line-subtle shrink-0">{sidebarFooter(false)}</div>
         )}
       </aside>
 
       {/* Mobile Header (<768px) */}
-      <header className="md:hidden sticky top-0 z-topbar h-14 px-4 border-b border-line-subtle bg-surface-raised flex items-center justify-between gap-3">
+      <header className="md:hidden sticky top-0 z-topbar h-12 px-3 border-b border-line-subtle bg-surface-raised flex items-center justify-between gap-3">
         <div className="min-w-0">{brand}</div>
         <div className="flex items-center gap-2 shrink-0">
           {mobileHeaderActions}
@@ -152,8 +152,8 @@ export function ConsoleFrame({
       )}
 
       {/* Main Content Column */}
-      <div className="flex-1 md:pl-16 xl:pl-64 flex flex-col min-w-0">
-        <header className="hidden md:flex sticky top-0 z-topbar h-14 px-6 border-b border-line-subtle bg-surface-raised/95 backdrop-blur-sm items-center justify-between gap-4 shrink-0">
+      <div className="flex-1 md:pl-14 xl:pl-[260px] flex flex-col min-w-0">
+        <header className="hidden md:flex sticky top-0 z-topbar h-12 px-5 border-b border-line-subtle bg-surface-raised items-center justify-between gap-4 shrink-0">
           {topBar}
         </header>
         <main id="main-content" tabIndex={-1} className="flex-1 min-w-0">

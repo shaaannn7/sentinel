@@ -62,7 +62,7 @@ export function ReportAndFeedbackPanel({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent text-accent-fg font-semibold hover:bg-accent-hover transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-semibold hover:bg-accent-fill-hover transition-colors"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Print / Save PDF</span>
@@ -184,7 +184,7 @@ export function ReportAndFeedbackPanel({
             <button
               type="submit"
               disabled={submitFeedbackMutation.isPending}
-              className="min-h-[38px] px-4 py-1.5 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover disabled:opacity-50 transition-colors"
+              className="min-h-[38px] px-4 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-semibold text-xs hover:bg-accent-fill-hover disabled:opacity-50 transition-colors"
             >
               {submitFeedbackMutation.isPending
                 ? 'Saving…'
@@ -257,7 +257,7 @@ export function AiEnrichmentPanel({
       type="button"
       onClick={onRunAi}
       disabled={!canRunAi || aiPending}
-      className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent text-accent-fg text-xs font-semibold hover:bg-accent-hover disabled:opacity-50"
+      className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-xs font-semibold hover:bg-accent-fill-hover disabled:opacity-50"
     >
       <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
       <span>{aiPending ? 'Running enrichment…' : 'Run Opt-in AI Enrichment'}</span>

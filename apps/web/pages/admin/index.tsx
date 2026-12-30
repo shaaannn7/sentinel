@@ -143,10 +143,10 @@ export default function AdminConsolePage() {
                 onClick={() => setSelectedTab(tab.id)}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 className={cn(
-                  'inline-flex items-center gap-2 px-3.5 min-h-[42px] text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap rounded-t-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                  'inline-flex items-center gap-2 px-3 min-h-[38px] text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                   selected
-                    ? 'border-accent text-accent bg-surface-raised'
-                    : 'border-transparent text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated/60',
+                    ? 'border-accent text-ink-primary'
+                    : 'border-transparent text-ink-secondary hover:text-ink-primary hover:border-line-default',
                 )}
               >
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />

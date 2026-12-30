@@ -288,7 +288,7 @@ export default function DesignGalleryPage() {
                       onClick={() => setTableState(st)}
                       className={`px-2.5 py-1 rounded-md border text-xs font-medium capitalize min-h-[32px] ${
                         tableState === st
-                          ? 'bg-accent text-accent-fg border-accent'
+                          ? 'bg-accent-fill text-accent-fill-fg border-accent-fill'
                           : 'bg-surface-raised text-ink-secondary border-line-control'
                       }`}
                     >
@@ -430,7 +430,7 @@ export default function DesignGalleryPage() {
                         description: 'Recorded analyst label against INV-E014CB5E.',
                       })
                     }
-                    className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover min-h-[36px]"
+                    className="inline-flex items-center gap-2 rounded-md bg-accent-fill px-3 py-1.5 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover min-h-[36px]"
                   >
                     <Bell className="w-4 h-4" aria-hidden="true" />
                     Trigger Toast

@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   Brain,
+  ChevronDown,
   Database,
   RefreshCw,
   ShieldCheck,
@@ -113,10 +114,13 @@ export default function BrainAndDriftPage() {
 
   const thresholdItems = useMemo(() => {
     if (!thresholds || typeof thresholds !== 'object') return [];
-    return Object.entries(thresholds).map(([key, val]) => ({
-      label: key.replace(/_/g, ' '),
-      value: <span className="font-mono text-xs">{String(val)}</span>,
-    }));
+    return Object.entries(thresholds)
+      .map(([key, val]) => ({
+        label: key.replace(/_/g, ' '),
+        rawValue: Number(val),
+        displayValue: String(val),
+      }))
+      .sort((a, b) => a.rawValue - b.rawValue);
   }, [thresholds]);
 
   const handleConfirmRetrain = async () => {
@@ -158,7 +162,7 @@ export default function BrainAndDriftPage() {
       type="button"
       onClick={() => setRetrainOpen(true)}
       disabled={!canRetrain || retrainMutation.isPending}
-      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent text-accent-fg text-xs font-semibold hover:bg-accent-hover transition-colors disabled:opacity-50"
+      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-xs font-semibold hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
     >
       <Brain className="w-3.5 h-3.5" aria-hidden="true" />
       <span>{retrainMutation.isPending ? 'Retraining…' : 'Trigger Retrain'}</span>
@@ -181,18 +185,24 @@ export default function BrainAndDriftPage() {
                 <label htmlFor="drift-window" className="text-xs text-ink-muted whitespace-nowrap">
                   Drift window:
                 </label>
-                <select
-                  id="drift-window"
-                  value={windowSize}
-                  onChange={(e) => setWindowSize(Number(e.target.value))}
-                  className="min-h-[36px] px-2.5 py-1 rounded-md border border-line-control bg-surface-inset text-xs text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
-                >
-                  {DRIFT_WINDOWS.map((w) => (
-                    <option key={w} value={w}>
-                      Last {w} cases
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    id="drift-window"
+                    value={windowSize}
+                    onChange={(e) => setWindowSize(Number(e.target.value))}
+                    className="appearance-none min-h-[36px] pl-2.5 pr-8 py-1 rounded-md border border-line-control bg-surface-inset text-xs text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+                  >
+                    {DRIFT_WINDOWS.map((w) => (
+                      <option key={w} value={w}>
+                        Last {w} cases
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="w-3.5 h-3.5 text-ink-muted absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
               </div>
 
               <button
@@ -260,11 +270,11 @@ export default function BrainAndDriftPage() {
               {/* Top Metric Strip */}
               <section aria-label="Brain evaluation and drift summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <Card>
-                  <Card.Body className="px-4 py-3.5 space-y-1">
+                  <Card.Body className="flex flex-col justify-between h-full px-4 py-3.5 gap-1.5">
                     <p className="text-xs font-medium text-ink-muted">
                       Test-set accuracy
                     </p>
-                    <p className="text-xl font-semibold text-ink-primary tabular-nums">
+                    <p className="text-xl font-semibold text-ink-primary tabular-nums leading-tight">
                       {typeof metrics?.accuracy === 'number'
                         ? `${toPct(metrics.accuracy)}%`
                         : 'Unavailable'}
@@ -278,9 +288,9 @@ export default function BrainAndDriftPage() {
                 </Card>
 
                 <Card>
-                  <Card.Body className="px-4 py-3.5 space-y-1">
+                  <Card.Body className="flex flex-col justify-between h-full px-4 py-3.5 gap-1.5">
                     <p className="text-xs font-medium text-ink-muted">Test-set macro F1</p>
-                    <p className="text-xl font-semibold text-ink-primary tabular-nums">
+                    <p className="text-xl font-semibold text-ink-primary tabular-nums leading-tight">
                       {typeof metrics?.macro_f1 === 'number'
                         ? `${toPct(metrics.macro_f1)}%`
                         : 'Unavailable'}
@@ -294,26 +304,26 @@ export default function BrainAndDriftPage() {
                 </Card>
 
                 <Card>
-                  <Card.Body className="px-4 py-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-ink-muted">Drift PSI (window {windowSize})</p>
-                      <Chip label={driftStatusBadge.label} tone={driftStatusBadge.tone} />
+                  <Card.Body className="flex flex-col justify-between h-full px-4 py-3.5 gap-1.5">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <p className="text-xs font-medium text-ink-muted whitespace-nowrap">Drift PSI</p>
+                      <Chip label={driftStatusBadge.label} tone={driftStatusBadge.tone} variant="dot" />
                     </div>
-                    <p className="text-xl font-semibold text-ink-primary tabular-nums">
+                    <p className="text-xl font-semibold text-ink-primary tabular-nums leading-tight">
                       {typeof drift?.psi === 'number'
                         ? drift.psi.toFixed(3)
                         : 'Insufficient sample'}
                     </p>
                     <p className="text-xs text-ink-muted">
-                      {drift ? `${drift.sample_count} investigation(s) in window` : 'Loading drift window…'}
+                      {drift ? `${drift.sample_count} investigation(s) in last ${windowSize}` : 'Loading drift window…'}
                     </p>
                   </Card.Body>
                 </Card>
 
                 <Card>
-                  <Card.Body className="px-4 py-3.5 space-y-1">
+                  <Card.Body className="flex flex-col justify-between h-full px-4 py-3.5 gap-1.5">
                     <p className="text-xs font-medium text-ink-muted">Analyst disagreement</p>
-                    <p className="text-xl font-semibold text-ink-primary tabular-nums">
+                    <p className="text-xl font-semibold text-ink-primary tabular-nums leading-tight">
                       {drift && (drift.feedback_total ?? 0) > 0 && typeof drift.feedback_disagreement_rate === 'number'
                         ? `${toPct(drift.feedback_disagreement_rate)}%`
                         : 'No feedback recorded'}
@@ -345,6 +355,7 @@ export default function BrainAndDriftPage() {
                   <Chip
                     label={status.model_loaded ? 'Artifact loaded' : 'Artifact degraded / rules-only fallback'}
                     tone={status.model_loaded ? 'pass' : 'fail'}
+                    variant="dot"
                   />
                 </Card.Header>
                 <Card.Body className="p-4 sm:p-5">
@@ -493,17 +504,31 @@ export default function BrainAndDriftPage() {
                     </div>
 
                     {thresholdItems.length > 0 && (
-                      <div className="space-y-2 pt-1">
-                        <h3 className="text-xs font-semibold text-ink-secondary">
+                      <div className="space-y-2 pt-3 border-t border-line-subtle">
+                        <h3 className="text-xs font-medium text-ink-secondary">
                           Verdict score thresholds
                         </h3>
-                        <KeyValueList columns={2}>
-                          {thresholdItems.map((item) => (
-                            <KeyValueList.Item key={item.label} label={item.label} mono>
-                              {item.value}
-                            </KeyValueList.Item>
-                          ))}
-                        </KeyValueList>
+                        <div className="grid grid-cols-3 divide-x divide-line-subtle">
+                          {thresholdItems.map((item) => {
+                            const lower = item.label.toLowerCase();
+                            const dotColor = lower.includes('malicious')
+                              ? 'bg-verdict-malicious-accent'
+                              : lower.includes('phishing')
+                              ? 'bg-verdict-phishing-accent'
+                              : 'bg-verdict-suspicious-accent';
+                            return (
+                              <div key={item.label} className="px-3 first:pl-0 last:pr-0 space-y-1">
+                                <div className="flex items-center gap-1.5 text-xs text-ink-muted capitalize">
+                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} aria-hidden="true" />
+                                  <span>{item.label}</span>
+                                </div>
+                                <div className="text-base font-semibold text-ink-primary tabular-nums">
+                                  {item.displayValue}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </Card.Body>
@@ -598,7 +623,7 @@ export default function BrainAndDriftPage() {
                 type="button"
                 onClick={() => void handleConfirmRetrain()}
                 disabled={retrainMutation.isPending}
-                className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent text-accent-fg text-xs font-semibold hover:bg-accent-hover disabled:opacity-50"
+                className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-xs font-semibold hover:bg-accent-fill-hover disabled:opacity-50"
               >
                 {retrainMutation.isPending ? 'Retraining…' : 'Confirm Retrain'}
               </button>

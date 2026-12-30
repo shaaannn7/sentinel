@@ -9,6 +9,43 @@ import { SkeletonText } from '../ui/Skeleton';
 import { useToast } from '../ui/Toast';
 import { ConfirmDialog } from './ConfirmDialog';
 
+function ToggleSwitch({
+  checked,
+  disabled,
+  ariaLabel,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  ariaLabel: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50 ${
+        checked
+          ? 'bg-accent-fill border-accent-fill'
+          : 'bg-surface-inset border-line-control'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+          checked
+            ? 'translate-x-[21px] bg-accent-fill-fg'
+            : 'translate-x-[3px] bg-ink-muted'
+        }`}
+      />
+    </button>
+  );
+}
+
 export function TenantSettingsPanel({ canEdit = true }: { canEdit?: boolean }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
@@ -91,91 +128,97 @@ export function TenantSettingsPanel({ canEdit = true }: { canEdit?: boolean }) {
     : 'all expired tenant artifacts';
 
   return (
-    <Card>
+    <Card className="max-w-3xl">
       <Card.Header className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5">
-          <h3 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-ink-primary flex items-center gap-2">
             <Shield className="w-4 h-4 text-accent" aria-hidden="true" />
             <span>Organization Data &amp; AI Policy</span>
           </h3>
-          <p className="text-xs text-ink-muted font-mono">
-            Org: {data?.name} ({data?.slug}) · Global raw artifact storage:{' '}
-            {String(data?.global_store_raw_email)}
+          <p className="text-xs text-ink-muted">
+            {data?.name} ({data?.slug}) · Global raw artifact storage:{' '}
+            <span className="font-medium text-ink-secondary">
+              {data?.global_store_raw_email ? 'enabled' : 'disabled'}
+            </span>
           </p>
         </div>
         <Chip
           label={allowAi ? 'Opt-in AI Allowed' : 'Zero Third-Party AI Egress'}
           tone={allowAi ? 'warning' : 'pass'}
+          variant="dot"
         />
       </Card.Header>
 
-      <Card.Body className="p-4 sm:p-5 space-y-4">
-        <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-line-subtle bg-surface-inset text-xs cursor-pointer">
-          <div className="space-y-0.5">
-            <span className="text-sm font-medium text-ink-primary block">
-              Store Raw Email Artifacts
-            </span>
-            <span className="text-xs text-ink-secondary block">
-              Retain uploaded .eml/.msg source files inside tenant-isolated storage.
-            </span>
+      <Card.Body className="p-0">
+        <div className="divide-y divide-line-subtle">
+          <div className="flex items-center justify-between gap-6 px-4 py-3.5 text-xs">
+            <div className="space-y-0.5 min-w-0">
+              <span className="text-sm font-medium text-ink-primary block">
+                Store Raw Email Artifacts
+              </span>
+              <span className="text-xs text-ink-secondary block">
+                Retain uploaded .eml/.msg source files inside tenant-isolated storage.
+              </span>
+            </div>
+            <ToggleSwitch
+              ariaLabel="Store Raw Email Artifacts"
+              disabled={!canEdit}
+              checked={storeRaw}
+              onChange={(next) => setDraftStoreRaw(next)}
+            />
           </div>
-          <input
-            type="checkbox"
-            disabled={!canEdit}
-            checked={storeRaw}
-            onChange={(e) => setDraftStoreRaw(e.target.checked)}
-            className="w-4 h-4 rounded border-line-control bg-surface-raised text-accent focus:ring-2 focus:ring-focus-ring"
-          />
-        </label>
 
-        <label className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-line-subtle bg-surface-inset text-xs cursor-pointer">
-          <div className="space-y-0.5">
-            <span className="text-sm font-medium text-ink-primary block">
-              Allow Third-Party AI Egress (Opt-in)
-            </span>
-            <span className="text-xs text-ink-secondary block">
-              Disabled by default. When enabled, authorized analysts may explicitly trigger bounded LLM forensic narration via external providers.
-            </span>
+          <div className="flex items-center justify-between gap-6 px-4 py-3.5 text-xs">
+            <div className="space-y-0.5 min-w-0">
+              <span className="text-sm font-medium text-ink-primary block">
+                Allow Third-Party AI Egress (Opt-in)
+              </span>
+              <span className="text-xs text-ink-secondary block">
+                Disabled by default. When enabled, authorized analysts may explicitly trigger bounded LLM forensic narration via external providers.
+              </span>
+            </div>
+            <ToggleSwitch
+              ariaLabel="Allow Third-Party AI Egress"
+              disabled={!canEdit}
+              checked={allowAi}
+              onChange={(next) => setDraftAllowAi(next)}
+            />
           </div>
-          <input
-            type="checkbox"
-            aria-label="Allow Third-Party AI Egress"
-            disabled={!canEdit}
-            checked={allowAi}
-            onChange={(e) => setDraftAllowAi(e.target.checked)}
-            className="w-4 h-4 rounded border-line-control bg-surface-raised text-accent focus:ring-2 focus:ring-focus-ring"
-          />
-        </label>
 
-        <div className="max-w-xs space-y-1.5">
-          <label htmlFor="retention-days" className="block text-xs font-medium text-ink-secondary">
-            Data Retention Window (Days, blank = indefinite)
-          </label>
-          <input
-            id="retention-days"
-            type="number"
-            min={1}
-            max={3650}
-            disabled={!canEdit}
-            value={retentionDays}
-            onChange={(e) => setDraftRetention(e.target.value)}
-            placeholder="90"
-            className="w-full min-h-[38px] rounded-md border border-line-control bg-surface-inset px-3 py-1.5 font-mono text-sm text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring disabled:opacity-60"
-          />
+          <div className="px-4 py-3.5">
+            <div className="max-w-xs space-y-1.5">
+              <label htmlFor="retention-days" className="block text-xs font-medium text-ink-secondary">
+                Data Retention Window (Days, blank = indefinite)
+              </label>
+              <input
+                id="retention-days"
+                type="number"
+                min={1}
+                max={3650}
+                disabled={!canEdit}
+                value={retentionDays}
+                onChange={(e) => setDraftRetention(e.target.value)}
+                placeholder="90"
+                className="w-full min-h-[34px] rounded-md border border-line-control bg-surface-inset px-3 py-1 text-sm tabular-nums text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring disabled:opacity-60"
+              />
+            </div>
+          </div>
         </div>
 
         {actionErr && (
-          <Banner tone="error" title="Policy update failed">
-            {actionErr}
-          </Banner>
+          <div className="px-4 pb-3">
+            <Banner tone="error" title="Policy update failed">
+              {actionErr}
+            </Banner>
+          </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-line-subtle">
+        <div className="flex flex-wrap items-center gap-2.5 px-4 py-3 border-t border-line-subtle bg-surface-inset/40">
           <button
             type="button"
             onClick={() => updateMutation.mutate()}
             disabled={!canEdit || updateMutation.isPending}
-            className="min-h-[38px] px-4 py-1.5 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover transition-colors disabled:opacity-50"
+            className="min-h-[34px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-medium text-xs hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
           >
             {updateMutation.isPending ? 'Saving…' : 'Save Tenant Policy'}
           </button>
@@ -184,7 +227,7 @@ export function TenantSettingsPanel({ canEdit = true }: { canEdit?: boolean }) {
             type="button"
             onClick={() => setPurgeOpen(true)}
             disabled={!canEdit || purgeMutation.isPending}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 rounded-md border border-verdict-malicious-border bg-verdict-malicious-bg text-verdict-malicious-fg font-semibold text-xs hover:opacity-90 transition-opacity disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1.5 rounded-md border border-line-default bg-surface-raised text-verdict-malicious-fg font-medium text-xs hover:bg-verdict-malicious-bg hover:border-verdict-malicious-border transition-colors disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{purgeMutation.isPending ? 'Purging…' : 'Run Expired Retention Purge'}</span>

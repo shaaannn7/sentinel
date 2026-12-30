@@ -113,7 +113,7 @@ function DataTableRoot({
 
 function DataTableHeader({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <thead className={cn('sticky top-0 z-sticky bg-surface-elevated border-b border-line-default text-xs font-semibold text-ink-secondary', className)}>
+    <thead className={cn('sticky top-0 z-sticky bg-surface-raised border-b border-line-default text-xs font-medium text-ink-secondary', className)}>
       <tr>{children}</tr>
     </thead>
   );
@@ -141,7 +141,7 @@ function DataTableColumn({ children, sortKey: colKey, align = 'left', className 
     <th
       scope="col"
       aria-sort={ariaSort}
-      className={cn('px-4 py-3 whitespace-nowrap', align === 'right' && 'text-right', className)}
+      className={cn('px-3 py-2.5 whitespace-nowrap', align === 'right' && 'text-right', className)}
     >
       {colKey && onSortChange ? (
         <button
@@ -249,7 +249,7 @@ function DataTableCell({
   return (
     <td
       className={cn(
-        'px-4 py-3 align-middle text-ink-primary',
+        'px-3 py-2.5 align-middle text-ink-primary',
         align === 'right' && 'text-right',
         className,
       )}

@@ -76,7 +76,7 @@ export function AuditLogsPanel() {
           <button
             type="button"
             onClick={() => void handleExport('json')}
-            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-md bg-accent text-accent-fg font-semibold hover:bg-accent-hover transition-colors"
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-md bg-accent-fill text-accent-fill-fg font-semibold hover:bg-accent-fill-hover transition-colors"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>JSONL</span>

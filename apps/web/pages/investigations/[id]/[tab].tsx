@@ -239,7 +239,7 @@ export default function InvestigationDetailTabPage() {
               </p>
               <Link
                 href="/investigations"
-                className="inline-flex items-center justify-center min-h-[36px] px-4 py-1.5 rounded-md bg-accent text-accent-fg text-xs font-semibold"
+                className="inline-flex items-center justify-center min-h-[36px] px-4 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-xs font-semibold"
               >
                 Return to queue
               </Link>
@@ -310,10 +310,10 @@ export default function InvestigationDetailTabPage() {
                     aria-current={isSelected ? 'page' : undefined}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[40px] text-xs font-medium border-b-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-t-md',
+                      'inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] text-xs font-medium border-b-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                       isSelected
-                        ? 'border-accent text-accent bg-surface-raised'
-                        : 'border-transparent text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated/60',
+                        ? 'border-accent text-ink-primary'
+                        : 'border-transparent text-ink-secondary hover:text-ink-primary hover:border-line-default',
                     )}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

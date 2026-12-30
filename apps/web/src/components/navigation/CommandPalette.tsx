@@ -350,7 +350,7 @@ export function CommandPalette({ open, onOpenChange, hasPermission, returnFocusT
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-2xl rounded-xl border border-line-default bg-surface-raised shadow-modal overflow-hidden sentinel-enter-panel"
+        className="w-full max-w-2xl rounded-lg border border-line-default bg-surface-raised shadow-modal overflow-hidden sentinel-enter-panel"
       >
         <h2 id={titleId} className="sr-only">
           Search investigations, indicators, and navigation actions

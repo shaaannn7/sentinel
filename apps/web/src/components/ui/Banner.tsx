@@ -15,25 +15,34 @@ export interface BannerProps {
 
 const TONE_STYLES: Record<
   BannerTone,
-  { classes: string; role: 'status' | 'alert'; Icon: React.ComponentType<{ className?: string }> }
+  {
+    classes: string;
+    accentBar: string;
+    role: 'status' | 'alert';
+    Icon: React.ComponentType<{ className?: string }>;
+  }
 > = {
   info: {
     classes: 'bg-status-info-bg text-status-info-fg border-status-info-border',
+    accentBar: 'border-l-[3px] border-l-accent',
     role: 'status',
     Icon: Info,
   },
   success: {
     classes: 'bg-status-success-bg text-status-success-fg border-status-success-border',
+    accentBar: 'border-l-[3px] border-l-verdict-benign-accent',
     role: 'status',
     Icon: CheckCircle2,
   },
   warning: {
     classes: 'bg-status-warning-bg text-status-warning-fg border-status-warning-border',
+    accentBar: 'border-l-[3px] border-l-verdict-suspicious-accent',
     role: 'alert',
     Icon: AlertTriangle,
   },
   error: {
     classes: 'bg-status-error-bg text-status-error-fg border-status-error-border',
+    accentBar: 'border-l-[3px] border-l-verdict-malicious-accent',
     role: 'alert',
     Icon: AlertCircle,
   },
@@ -47,14 +56,15 @@ export function Banner({
   onDismiss,
   className,
 }: BannerProps) {
-  const { classes, role, Icon } = TONE_STYLES[tone];
+  const { classes, accentBar, role, Icon } = TONE_STYLES[tone];
 
   return (
     <div
       role={role}
       className={cn(
-        'flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm',
+        'flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-sm',
         classes,
+        accentBar,
         className,
       )}
     >

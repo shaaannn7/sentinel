@@ -220,7 +220,7 @@ export default function IndicatorsPage() {
                 type="button"
                 onClick={handleExportCsv}
                 disabled={filteredIndicators.length === 0}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent text-accent-fg text-xs font-semibold hover:bg-accent-hover transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-xs font-semibold hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Export defanged CSV</span>
@@ -378,7 +378,7 @@ export default function IndicatorsPage() {
                   {canCreate && (
                     <Link
                       href="/investigations/new"
-                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md bg-accent text-accent-fg text-sm font-semibold hover:bg-accent-hover transition-colors"
+                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-sm font-semibold hover:bg-accent-fill-hover transition-colors"
                     >
                       <FileUp className="w-4 h-4" aria-hidden="true" />
                       <span>Upload email</span>

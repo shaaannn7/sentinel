@@ -188,13 +188,13 @@ export default function LoginPage() {
         <title>Sign In — SENTINEL</title>
       </Head>
 
-      <header className="w-full px-4 sm:px-6 h-14 flex items-center justify-between border-b border-line-subtle bg-surface-raised">
+      <header className="w-full px-4 sm:px-6 h-12 flex items-center justify-between border-b border-line-subtle bg-surface-raised">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-accent/15 border border-accent/35 flex items-center justify-center text-accent">
+          <div className="w-7 h-7 rounded-md bg-accent-fill flex items-center justify-center text-accent-fill-fg">
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
           </div>
           <div>
-            <span className="text-sm font-semibold tracking-tight text-ink-primary">SENTINEL</span>
+            <span className="text-sm font-semibold tracking-tight text-ink-primary">Sentinel</span>
             <span className="ml-2 text-xs text-ink-muted hidden sm:inline">Email investigation</span>
           </div>
         </div>
@@ -351,7 +351,7 @@ export default function LoginPage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-accent text-accent-fg font-semibold text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
+                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-accent-fill text-accent-fill-fg font-semibold text-sm hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
                   >
                     <LogIn className="w-4 h-4" aria-hidden="true" />
                     <span>{submitting ? 'Signing in…' : 'Sign In'}</span>
@@ -395,7 +395,7 @@ export default function LoginPage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-accent text-accent-fg font-semibold text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
+                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-lg bg-accent-fill text-accent-fill-fg font-semibold text-sm hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
                   >
                     <Key className="w-4 h-4" aria-hidden="true" />
                     <span>{submitting ? 'Verifying…' : 'Authenticate with API Key'}</span>

@@ -58,7 +58,7 @@ export function ForbiddenView({
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Link
               href="/"
-              className="inline-flex items-center justify-center min-h-[40px] rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors"
+              className="inline-flex items-center justify-center min-h-[40px] rounded-md bg-accent-fill px-4 py-2 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover transition-colors"
             >
               Back to Overview
             </Link>

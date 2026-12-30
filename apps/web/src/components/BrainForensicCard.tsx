@@ -41,13 +41,13 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
     <Card>
       <Card.Header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center text-accent shrink-0">
+          <div className="w-8 h-8 rounded-md bg-surface-elevated border border-line-subtle flex items-center justify-center text-ink-secondary shrink-0">
             <Brain className="w-4 h-4" aria-hidden="true" />
           </div>
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-semibold text-ink-primary">Advisory Brain Explanation</h3>
-              <Chip label="Advisory · Non-authoritative" tone="info" />
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="text-sm font-semibold text-ink-primary">Advisory Brain Explanation</h3>
+              <Chip label="Advisory · Non-authoritative" tone="info" variant="dot" />
             </div>
             <p className="text-xs text-ink-muted">
               ML model distribution, rule signals, and threat memory (deterministic rules control investigation verdicts).
@@ -58,38 +58,38 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
         <div className="flex items-center gap-3 shrink-0">
           <div className="text-right">
             <div className="text-xs text-ink-muted">Ensemble score</div>
-            <div className="text-lg font-bold font-mono tabular-nums text-ink-primary">
+            <div className="text-lg font-semibold tabular-nums text-ink-primary">
               {Math.round(explanation.risk_score)}
               <span className="text-xs font-normal text-ink-muted">/100</span>
             </div>
           </div>
-          <VerdictBadge verdict={explanation.verdict.toLowerCase()} size="md" />
+          <VerdictBadge verdict={explanation.verdict.toLowerCase()} size="sm" />
         </div>
       </Card.Header>
 
-      <Card.Body className="space-y-6">
+      <Card.Body className="space-y-5">
         {explanation.narrative && (
-          <div className="p-4 rounded-lg bg-surface-inset border border-line-subtle text-sm text-ink-secondary leading-relaxed flex items-start gap-3">
-            <Sparkles className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="px-3.5 py-2.5 rounded-md bg-surface-inset border border-line-subtle border-l-2 border-l-accent text-xs text-ink-secondary leading-relaxed flex items-start gap-2.5">
+            <Sparkles className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <span className="font-semibold text-ink-primary block mb-0.5 text-xs">Model narrative</span>
+              <span className="font-semibold text-ink-primary block mb-0.5">Model narrative</span>
               <p className="text-xs text-ink-secondary leading-relaxed">{explanation.narrative}</p>
             </div>
           </div>
         )}
 
         <div className="grid md:grid-cols-2 gap-6">
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-medium text-ink-secondary flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                <Cpu className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
                 Model class probabilities
               </span>
-              <span className="font-mono text-ink-muted tabular-nums">
-                Predicted: {explanation.ml_label} ({(explanation.ml_confidence * 100).toFixed(0)}%)
+              <span className="text-ink-muted tabular-nums">
+                Predicted: <span className="font-medium text-ink-primary">{explanation.ml_label}</span> ({(explanation.ml_confidence * 100).toFixed(0)}%)
               </span>
             </div>
-            <div className="space-y-2.5 p-3.5 rounded-lg bg-surface-inset border border-line-subtle">
+            <div className="space-y-2.5 pt-1">
               {Object.entries(explanation.raw_proba || {})
                 .sort(([, a], [, b]) => b - a)
                 .map(([cls, prob]) => {
@@ -106,12 +106,12 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
                   const pct = Math.round(prob * 100);
                   return (
                     <div key={cls} className="space-y-1">
-                      <div className="flex justify-between text-xs font-mono">
+                      <div className="flex justify-between text-xs">
                         <span className="text-ink-secondary">{cls}</span>
-                        <span className="text-ink-primary font-semibold tabular-nums">{pct}%</span>
+                        <span className="text-ink-primary font-medium tabular-nums">{pct}%</span>
                       </div>
-                      <div className="w-full h-1.5 bg-surface-elevated rounded-full overflow-hidden">
-                        <div className={`h-full ${barColor} rounded-full`} style={{ width: `${pct}%` }} />
+                      <div className="w-full h-1.5 bg-surface-elevated rounded-sm overflow-hidden">
+                        <div className={`h-full ${barColor} rounded-sm`} style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -119,14 +119,14 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <span className="text-xs font-medium text-ink-secondary flex items-center gap-1.5">
-              <ShieldAlert className="w-3.5 h-3.5 text-status-warning-fg" aria-hidden="true" />
+              <ShieldAlert className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
               Rule signals seen by ensemble
             </span>
-            <div className="space-y-2 p-3.5 rounded-lg bg-surface-inset border border-line-subtle max-h-[190px] overflow-y-auto">
+            <div className="divide-y divide-line-subtle border-y border-line-subtle max-h-[190px] overflow-y-auto">
               {explanation.top_rules.length === 0 ? (
-                <p className="text-xs text-ink-muted">No high-severity rules reported.</p>
+                <p className="text-xs text-ink-muted py-3">No high-severity rules reported.</p>
               ) : (
                 explanation.top_rules.map((rule) => {
                   const sevTone =
@@ -138,16 +138,16 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
                   return (
                     <div
                       key={rule.rule_id}
-                      className="flex items-start justify-between gap-2 p-2.5 rounded-md bg-surface-raised border border-line-subtle text-xs"
+                      className="flex items-start justify-between gap-2 py-2.5 text-xs"
                     >
-                      <div className="space-y-1 min-w-0">
+                      <div className="space-y-0.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-semibold text-accent">{rule.rule_id}</span>
-                          <Chip label={rule.severity} tone={sevTone} />
+                          <span className="font-mono font-medium text-accent">{rule.rule_id}</span>
+                          <Chip label={rule.severity} tone={sevTone} variant="dot" />
                         </div>
                         <p className="text-ink-secondary text-xs line-clamp-2">{rule.description}</p>
                       </div>
-                      <span className="font-mono text-status-warning-fg font-semibold whitespace-nowrap tabular-nums">
+                      <span className="text-ink-primary font-medium whitespace-nowrap tabular-nums">
                         +{rule.points} pts
                       </span>
                     </div>

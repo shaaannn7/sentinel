@@ -34,9 +34,9 @@ export function ThemeSwitch({ className }: { className?: string }) {
             aria-pressed={active}
             onClick={() => setTheme(id)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors min-h-[32px]',
+              'inline-flex items-center gap-1.5 rounded-sm px-2 py-1 text-xs font-medium transition-colors min-h-[26px]',
               active
-                ? 'bg-surface-raised text-ink-primary shadow-subtle'
+                ? 'bg-surface-elevated text-ink-primary'
                 : 'text-ink-muted hover:text-ink-primary',
             )}
           >

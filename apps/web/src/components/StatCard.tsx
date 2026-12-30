@@ -27,11 +27,11 @@ export default function StatCard({
   }[changeType];
 
   return (
-    <div className="glass-panel rounded-xl p-5">
+    <div className="glass-panel rounded-lg p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-ink-secondary text-sm font-medium">{label}</p>
-          <p className="text-2xl font-semibold text-ink-primary mt-1 font-mono tabular-nums tracking-tight">
+          <p className="text-ink-secondary text-xs font-medium">{label}</p>
+          <p className="text-2xl font-semibold text-ink-primary mt-1 tabular-nums tracking-tight">
             {value}
           </p>
           {change && (
@@ -40,12 +40,12 @@ export default function StatCard({
             </p>
           )}
         </div>
-        <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-accent/15 border border-accent/25 flex items-center justify-center text-accent">
-          {icon || <BarChart3 className="w-5 h-5" aria-hidden="true" />}
+        <div className="flex-shrink-0 w-8 h-8 rounded-md bg-surface-elevated border border-line-subtle flex items-center justify-center text-ink-secondary">
+          {icon || <BarChart3 className="w-4 h-4" aria-hidden="true" />}
         </div>
       </div>
-      {trend && <div className="mt-4 pt-4 border-t border-line-subtle">{trend}</div>}
-      {children && <div className="mt-4">{children}</div>}
+      {trend && <div className="mt-3 pt-3 border-t border-line-subtle">{trend}</div>}
+      {children && <div className="mt-3">{children}</div>}
     </div>
   );
 }

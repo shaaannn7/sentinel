@@ -148,7 +148,7 @@ export function QueueTable({
                   <ScoreBar score={row.riskScore} verdict={row.verdict} className="min-w-[88px] sm:min-w-[104px]" />
                 </DataTable.Cell>
 
-                <DataTable.Cell className="px-2 sm:px-3 max-w-[175px] sm:max-w-[200px] xl:max-w-[230px]">
+                <DataTable.Cell className="px-2 sm:px-3 max-w-[170px] sm:max-w-[195px] xl:max-w-[210px] min-[1400px]:max-w-[220px]">
                   <Link
                     href={href}
                     className="block font-medium text-ink-primary hover:text-accent transition-colors truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded"
@@ -159,18 +159,18 @@ export function QueueTable({
                   <span className="block text-xs font-mono text-ink-muted truncate">{row.externalId}</span>
                 </DataTable.Cell>
 
-                <DataTable.Cell className="hidden md:table-cell px-2 sm:px-3 max-w-[155px] xl:max-w-[180px]">
+                <DataTable.Cell className="hidden md:table-cell px-2 sm:px-3 max-w-[150px] xl:max-w-[175px] min-[1400px]:max-w-[195px]">
                   <span className="block font-mono text-xs text-ink-secondary truncate" title={safeSender}>
                     {safeSender}
                   </span>
                 </DataTable.Cell>
 
                 <DataTable.Cell className="hidden sm:table-cell whitespace-nowrap px-2 sm:px-3">
-                  <Chip label={row.status} tone={toneForStatus(row.status)} />
+                  <Chip label={row.status} tone={toneForStatus(row.status)} variant="dot" />
                 </DataTable.Cell>
 
                 <DataTable.Cell className="hidden xl:table-cell whitespace-nowrap px-2 sm:px-3">
-                  <Chip label={fbChip.label} tone={fbChip.tone} />
+                  <Chip label={fbChip.label} tone={fbChip.tone} variant="dot" />
                 </DataTable.Cell>
 
                 <DataTable.Cell align="right" className="hidden lg:table-cell whitespace-nowrap px-2 sm:px-3">

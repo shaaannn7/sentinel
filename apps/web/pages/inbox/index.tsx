@@ -287,7 +287,7 @@ export default function SmartInboxPage() {
                   {canCreate && (
                     <Link
                       href="/investigations/new"
-                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md bg-accent text-accent-fg text-sm font-semibold hover:bg-accent-hover transition-colors"
+                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-sm font-semibold hover:bg-accent-fill-hover transition-colors"
                     >
                       <FileUp className="w-4 h-4" aria-hidden="true" />
                       <span>Upload email</span>

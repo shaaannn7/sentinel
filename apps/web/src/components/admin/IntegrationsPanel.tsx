@@ -177,7 +177,7 @@ export function IntegrationsPanel({ canManage = true }: { canManage?: boolean })
             <button
               type="submit"
               disabled={createIntegration.isPending}
-              className="min-h-[38px] rounded-md bg-accent text-accent-fg font-semibold px-3 py-1.5 hover:bg-accent-hover transition-colors disabled:opacity-50"
+              className="min-h-[38px] rounded-md bg-accent-fill text-accent-fill-fg font-semibold px-3 py-1.5 hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
             >
               {createIntegration.isPending ? 'Adding…' : 'Add Channel'}
             </button>

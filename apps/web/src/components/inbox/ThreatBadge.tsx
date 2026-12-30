@@ -12,32 +12,32 @@ interface ThreatBadgeProps {
 
 const STYLE_MAP: Record<string, { classes: string; Icon: React.ComponentType<{ className?: string }>; label: string }> = {
   Safe: {
-    classes: 'bg-verdict-benign-bg text-verdict-benign-fg border-verdict-benign-border',
+    classes: 'bg-surface-elevated text-ink-secondary border-line-subtle border-l-2 border-l-verdict-benign-accent',
     Icon: ShieldCheck,
     label: 'Safe',
   },
   Benign: {
-    classes: 'bg-verdict-benign-bg text-verdict-benign-fg border-verdict-benign-border',
+    classes: 'bg-surface-elevated text-ink-secondary border-line-subtle border-l-2 border-l-verdict-benign-accent',
     Icon: ShieldCheck,
     label: 'Safe',
   },
   Suspicious: {
-    classes: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border',
+    classes: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border border-l-2 border-l-verdict-suspicious-accent',
     Icon: AlertTriangle,
     label: 'Suspicious',
   },
   Spam: {
-    classes: 'bg-status-warning-bg text-status-warning-fg border-status-warning-border',
+    classes: 'bg-status-warning-bg text-status-warning-fg border-status-warning-border border-l-2 border-l-verdict-suspicious-accent',
     Icon: MailWarning,
     label: 'Spam',
   },
   Phishing: {
-    classes: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border',
+    classes: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border border-l-2 border-l-verdict-phishing-accent',
     Icon: AlertOctagon,
     label: 'Phishing',
   },
   Malicious: {
-    classes: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border',
+    classes: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border border-l-2 border-l-verdict-malicious-accent',
     Icon: Flame,
     label: 'Malicious',
   },

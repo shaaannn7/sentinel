@@ -73,21 +73,25 @@ export function PerClassMetricsChart({ data }: { data: PerClassChartRow[] }) {
         className="w-full h-[260px]"
       >
         <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
-          <BarChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border-subtle-rgb))" />
+          <BarChart data={data} margin={{ top: 8, right: 12, left: -12, bottom: 4 }} barCategoryGap="24%">
+            <CartesianGrid vertical={false} strokeDasharray="2 2" stroke="rgb(var(--border-subtle-rgb))" />
             <XAxis
               dataKey="label"
+              axisLine={{ stroke: 'rgb(var(--border-default-rgb))' }}
+              tickLine={false}
               tick={{ fill: 'rgb(var(--text-secondary-rgb))', fontSize: 12 }}
-              stroke="rgb(var(--border-default-rgb))"
             />
             <YAxis
               domain={[0, 100]}
+              axisLine={false}
+              tickLine={false}
               tickFormatter={(v: number) => `${v}%`}
               tick={{ fill: 'rgb(var(--text-secondary-rgb))', fontSize: 12 }}
-              stroke="rgb(var(--border-default-rgb))"
             />
-            <Tooltip content={<ChartTooltipCard />} />
+            <Tooltip content={<ChartTooltipCard />} cursor={{ fill: 'rgb(var(--bg-surface-elevated-rgb) / 0.5)' }} />
             <Legend
+              iconType="square"
+              iconSize={8}
               wrapperStyle={{
                 fontSize: 12,
                 color: 'rgb(var(--text-secondary-rgb))',
@@ -96,22 +100,25 @@ export function PerClassMetricsChart({ data }: { data: PerClassChartRow[] }) {
             <Bar
               dataKey="precision"
               name="Precision"
-              fill="rgb(var(--accent-rgb))"
-              radius={[4, 4, 0, 0]}
+              fill="rgb(var(--chart-1-rgb))"
+              barSize={24}
+              radius={[2, 2, 0, 0]}
               isAnimationActive={false}
             />
             <Bar
               dataKey="recall"
               name="Recall"
-              fill="rgb(var(--verdict-suspicious-accent-rgb))"
-              radius={[4, 4, 0, 0]}
+              fill="rgb(var(--chart-2-rgb))"
+              barSize={24}
+              radius={[2, 2, 0, 0]}
               isAnimationActive={false}
             />
             <Bar
               dataKey="f1"
               name="F1 Score"
-              fill="rgb(var(--verdict-benign-accent-rgb))"
-              radius={[4, 4, 0, 0]}
+              fill="rgb(var(--chart-3-rgb))"
+              barSize={24}
+              radius={[2, 2, 0, 0]}
               isAnimationActive={false}
             />
           </BarChart>
@@ -140,27 +147,30 @@ export function EnsembleWeightsChart({ data }: { data: EnsembleWeightRow[] }) {
             layout="vertical"
             margin={{ top: 8, right: 20, left: 20, bottom: 4 }}
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border-subtle-rgb))" />
+            <CartesianGrid horizontal={false} strokeDasharray="2 2" stroke="rgb(var(--border-subtle-rgb))" />
             <XAxis
               type="number"
               domain={[0, 100]}
+              axisLine={{ stroke: 'rgb(var(--border-default-rgb))' }}
+              tickLine={false}
               tickFormatter={(v: number) => `${v}%`}
               tick={{ fill: 'rgb(var(--text-secondary-rgb))', fontSize: 12 }}
-              stroke="rgb(var(--border-default-rgb))"
             />
             <YAxis
               type="category"
               dataKey="component"
               width={130}
+              axisLine={false}
+              tickLine={false}
               tick={{ fill: 'rgb(var(--text-secondary-rgb))', fontSize: 12 }}
-              stroke="rgb(var(--border-default-rgb))"
             />
-            <Tooltip content={<ChartTooltipCard />} />
+            <Tooltip content={<ChartTooltipCard />} cursor={{ fill: 'rgb(var(--bg-surface-elevated-rgb) / 0.5)' }} />
             <Bar
               dataKey="weightPct"
               name="Weight"
-              fill="rgb(var(--accent-rgb))"
-              radius={[0, 4, 4, 0]}
+              fill="rgb(var(--chart-1-rgb))"
+              barSize={20}
+              radius={[0, 2, 2, 0]}
               isAnimationActive={false}
             />
           </BarChart>

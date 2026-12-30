@@ -75,7 +75,12 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
     await router.push('/login');
   };
 
-  const breadcrumbs = buildBreadcrumbs(router.pathname, router.query);
+  const rawBreadcrumbs = buildBreadcrumbs(router.pathname, router.query);
+  // Avoid displaying a duplicate truncated raw UUID crumb when routeLabel already shows the external case ID.
+  const breadcrumbs =
+    router.pathname.startsWith('/investigations/[id]') && routeLabel && rawBreadcrumbs.length >= 3
+      ? [rawBreadcrumbs[0], rawBreadcrumbs[rawBreadcrumbs.length - 1]]
+      : rawBreadcrumbs;
   const visibleGroups = NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => canAccessNavItem(item, hasPermission)),
@@ -89,12 +94,12 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
       href="/"
       className="flex items-center gap-2.5 min-w-0 rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
     >
-      <div className="w-8 h-8 rounded-lg bg-accent/15 border border-accent/35 flex items-center justify-center text-accent shrink-0">
+      <div className="w-7 h-7 rounded-md bg-accent-fill flex items-center justify-center text-accent-fill-fg shrink-0">
         <ShieldCheck className="w-4 h-4" aria-hidden="true" />
       </div>
       <div className="min-w-0">
         <div className="text-sm font-semibold tracking-tight text-ink-primary leading-tight">
-          SENTINEL
+          Sentinel
         </div>
         <div className="text-xs text-ink-muted truncate leading-tight">
           Email investigation
@@ -104,13 +109,13 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
   );
 
   const brandCompact = (
-    <Tooltip content="SENTINEL — Email investigation" side="right">
+    <Tooltip content="Sentinel — Email investigation" side="right">
       <Link
         href="/"
         aria-label="SENTINEL Home"
-        className="w-10 h-10 rounded-lg bg-accent/15 border border-accent/35 flex items-center justify-center text-accent hover:border-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        className="w-9 h-9 rounded-md bg-accent-fill flex items-center justify-center text-accent-fill-fg hover:bg-accent-fill-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
-        <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+        <ShieldCheck className="w-4 h-4" aria-hidden="true" />
       </Link>
     </Tooltip>
   );
@@ -118,14 +123,14 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
   const renderSidebarContent = (collapsed: boolean, closeDrawer?: () => void) => (
     <nav aria-label={closeDrawer ? 'Mobile navigation' : 'Primary navigation'} className="space-y-4">
       {visibleGroups.map((group, groupIdx) => (
-        <div key={group.id} className="space-y-1">
+        <div key={group.id} className="space-y-0.5">
           {collapsed ? (
             <>
               <span className="sr-only">{group.label}</span>
               {groupIdx > 0 && <div className="my-2 h-px bg-line-subtle" aria-hidden="true" />}
             </>
           ) : (
-            <div className="px-2.5 py-1 text-xs font-medium text-ink-muted">{group.label}</div>
+            <div className="px-2.5 pb-1 text-xs font-medium text-ink-muted">{group.label}</div>
           )}
 
           <div className="flex flex-col gap-0.5">
@@ -133,13 +138,13 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
               const Icon = item.icon;
               const isActive = isNavItemActive(item.href, router.pathname);
               const linkClass = cn(
-                'group relative flex items-center rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                'group relative flex items-center rounded-md text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
                 collapsed
-                  ? 'justify-center min-h-[44px] w-full'
-                  : cn('justify-between gap-2.5 px-2.5', closeDrawer ? 'min-h-[44px]' : 'min-h-[40px]'),
+                  ? 'justify-center min-h-[40px] w-full'
+                  : cn('justify-between gap-2.5 px-2.5', closeDrawer ? 'min-h-[44px]' : 'min-h-[34px]'),
                 isActive
-                  ? 'bg-accent/15 text-ink-primary font-medium'
-                  : 'text-ink-secondary hover:bg-surface-elevated hover:text-ink-primary',
+                  ? 'bg-surface-elevated text-ink-primary font-medium'
+                  : 'text-ink-secondary hover:bg-surface-elevated/60 hover:text-ink-primary',
               );
 
               const linkNode = (
@@ -153,7 +158,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
                 >
                   {isActive && !collapsed && (
                     <span
-                      className="absolute left-0 top-2 bottom-2 w-0.5 rounded-r bg-accent"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-accent"
                       aria-hidden="true"
                     />
                   )}
@@ -197,7 +202,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
           href={buildLoginHref(router.asPath)}
           onClick={() => closeDrawer?.()}
           className={cn(
-            'flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors min-h-[44px]',
+            'flex items-center justify-center gap-2 rounded-lg bg-accent-fill px-3 py-2 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover transition-colors min-h-[44px]',
             collapsed && 'px-0',
           )}
         >
@@ -222,13 +227,13 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
           <Menu.Trigger
             aria-label={collapsed ? `Account menu for ${principal.key_name}` : undefined}
             className={cn(
-              'w-full border border-line-subtle bg-surface-elevated/60 hover:bg-surface-elevated min-h-[44px]',
-              collapsed ? 'justify-center px-0' : 'justify-between px-2.5 py-2',
+              'w-full border border-transparent hover:border-line-subtle bg-transparent hover:bg-surface-elevated min-h-[40px]',
+              collapsed ? 'justify-center px-0' : 'justify-between px-2 py-1.5',
             )}
           >
-            <span className="flex items-center gap-2.5 min-w-0">
+            <span className="flex items-center gap-2 min-w-0">
               <span
-                className="w-7 h-7 rounded-full bg-accent/15 border border-accent/35 text-accent text-xs font-semibold flex items-center justify-center shrink-0"
+                className="w-6 h-6 rounded-full bg-accent-fill text-accent-fill-fg text-xs font-semibold flex items-center justify-center shrink-0"
                 aria-hidden="true"
               >
                 {initial}
@@ -244,7 +249,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
                 </span>
               )}
             </span>
-            {!collapsed && <ChevronsUpDown className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />}
+            {!collapsed && <ChevronsUpDown className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />}
           </Menu.Trigger>
 
           <Menu.Content align="left" side="top" className="w-64">
@@ -309,7 +314,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
           href="/"
           className="text-ink-muted hover:text-ink-primary transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
         >
-          SENTINEL
+          Sentinel
         </Link>
         {breadcrumbs.map((crumb, idx) => {
           const isLast = idx === breadcrumbs.length - 1;
@@ -365,10 +370,10 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
           type="button"
           onClick={() => setPaletteOpen(true)}
           aria-label="Search investigations and indicators"
-          className="inline-flex items-center justify-between gap-3 rounded-lg border border-line-control bg-surface-inset px-3 py-1.5 text-sm text-ink-secondary hover:text-ink-primary hover:border-line-strong transition-colors min-h-[36px] min-w-[180px] lg:min-w-[230px]"
+          className="inline-flex items-center justify-between gap-3 rounded-md border border-line-default bg-surface-inset px-2.5 py-1 text-xs text-ink-secondary hover:text-ink-primary hover:border-line-control transition-colors min-h-[30px] min-w-[180px] lg:min-w-[230px]"
         >
           <span className="flex items-center gap-2">
-            <Search className="w-4 h-4 text-ink-muted" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
             <span>Search…</span>
           </span>
           <KeyboardHint keys="/" />
@@ -379,7 +384,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
             type="button"
             onClick={() => setShortcutsOpen(true)}
             aria-label="Keyboard shortcuts"
-            className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-md border border-line-control bg-surface-raised text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors"
+            className="inline-flex items-center justify-center min-w-[30px] min-h-[30px] rounded-md border border-transparent text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors"
           >
             <HelpCircle className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -420,7 +425,7 @@ export default function AppShell({ children, routeLabel }: AppShellProps) {
             actions={
               <Link
                 href={buildLoginHref(router.asPath)}
-                className="inline-flex items-center justify-center min-h-[36px] rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors whitespace-nowrap"
+                className="inline-flex items-center justify-center min-h-[36px] rounded-md bg-accent-fill px-3.5 py-1.5 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover transition-colors whitespace-nowrap"
               >
                 Re-authenticate
               </Link>

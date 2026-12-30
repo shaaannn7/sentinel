@@ -97,8 +97,8 @@ function DisabledActionButton({
 }) {
   const cls =
     tone === 'danger'
-      ? 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md border border-verdict-malicious-border bg-verdict-malicious-bg text-xs font-medium text-verdict-malicious-fg hover:opacity-90 disabled:opacity-50'
-      : 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md border border-line-control bg-surface-raised text-xs font-medium text-ink-primary hover:bg-surface-elevated disabled:opacity-50';
+      ? 'inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-md border border-line-default bg-surface-raised text-xs font-medium text-verdict-malicious-fg hover:bg-verdict-malicious-bg hover:border-verdict-malicious-border disabled:opacity-50 transition-colors'
+      : 'inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-md border border-line-default bg-surface-raised text-xs font-medium text-ink-primary hover:bg-surface-elevated disabled:opacity-50 transition-colors';
 
   const btn = (
     <button
@@ -239,18 +239,20 @@ export function CaseHeader({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleCopyCaseLink()}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md border border-line-control bg-surface-raised text-xs font-medium text-ink-primary hover:bg-surface-elevated transition-colors"
-          >
-            <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Copy link</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5 no-print shrink-0">
+          <Tooltip content="Copy link" side="bottom">
+            <button
+              type="button"
+              onClick={() => void handleCopyCaseLink()}
+              aria-label="Copy link"
+              className="inline-flex items-center justify-center min-w-[32px] min-h-[32px] rounded-md border border-line-default bg-surface-raised text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors"
+            >
+              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </Tooltip>
 
           <Menu>
-            <Menu.Trigger className="text-xs">
+            <Menu.Trigger className="text-xs min-h-[32px] px-2.5 py-1 border-line-default bg-surface-raised">
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export</span>
             </Menu.Trigger>
@@ -314,13 +316,16 @@ export function CaseHeader({
           />
 
           {canDelete && (
-            <DisabledActionButton
-              icon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-              label="Delete"
-              disabled={deletePending}
-              onClick={() => setDeleteDialogOpen(true)}
-              tone="danger"
-            />
+            <>
+              <span aria-hidden="true" className="hidden sm:block h-5 w-px bg-line-subtle mx-1" />
+              <DisabledActionButton
+                icon={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                label="Delete"
+                disabled={deletePending}
+                onClick={() => setDeleteDialogOpen(true)}
+                tone="danger"
+              />
+            </>
           )}
         </div>
       </div>
@@ -342,10 +347,10 @@ export function CaseHeader({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <div className="rounded-md border border-line-subtle bg-surface-inset px-3 py-1.5">
-                <span className="text-ink-muted mr-1.5">Confidence:</span>
-                <span className="font-mono font-semibold text-ink-primary tabular-nums">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-ink-muted">Confidence:</span>
+                <span className="font-semibold text-ink-primary tabular-nums">
                   {confidencePct}% ({investigation.confidenceLevel})
                 </span>
               </div>
@@ -358,15 +363,16 @@ export function CaseHeader({
                     ? 'fail'
                     : 'info'
                 }
+                variant="dot"
               />
             </div>
           </div>
 
           <div className="pt-3 border-t border-line-subtle flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2" aria-label="Authentication quick summary">
+            <div className="flex flex-wrap items-center gap-3" aria-label="Authentication quick summary">
               <span className="text-ink-muted font-medium">Authentication:</span>
               {authSummary.map((item) => (
-                <Chip key={item.proto} label={`${item.proto}: ${item.result}`} tone={item.tone} />
+                <Chip key={item.proto} label={`${item.proto}: ${item.result}`} tone={item.tone} variant="dot" />
               ))}
             </div>
 

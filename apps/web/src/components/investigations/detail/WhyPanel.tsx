@@ -93,49 +93,66 @@ export function WhyPanel({ investigation }: WhyPanelProps) {
           )}
         </Card.Header>
 
-        <Card.Body className="space-y-3">
+        <Card.Body className="p-0">
           {sortedFindings.length === 0 ? (
-            <div className="flex items-center gap-2 text-sm text-ink-secondary py-2">
-              <ShieldCheck className="w-4 h-4 text-verdict-benign-fg" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-sm text-ink-secondary px-4 py-4">
+              <ShieldCheck className="w-4 h-4 text-verdict-benign-accent" aria-hidden="true" />
               <span>No deterministic risk findings were recorded.</span>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="divide-y divide-line-subtle">
               {displayedFindings.map((finding, idx) => {
                 const pts = Math.max(0, finding.points || 0);
                 const pct = Math.min(100, Math.round((pts / maxPoints) * 100));
+                const sev = finding.severity.toLowerCase();
+                const isHigh = sev === 'critical' || sev === 'high';
+                const isMed = sev === 'medium';
+                const accentBorder = isHigh
+                  ? 'border-l-verdict-malicious-accent'
+                  : isMed
+                  ? 'border-l-verdict-suspicious-accent'
+                  : 'border-l-line-default';
+                const barFill = isHigh
+                  ? 'bg-verdict-malicious-accent'
+                  : isMed
+                  ? 'bg-verdict-suspicious-accent'
+                  : 'bg-verdict-unknown-accent';
+                const ptsText = isHigh
+                  ? 'text-verdict-malicious-fg'
+                  : isMed
+                  ? 'text-verdict-suspicious-fg'
+                  : 'text-ink-secondary';
                 return (
                   <div
                     key={finding.id}
-                    className="rounded-lg border border-line-subtle bg-surface-inset p-3.5 space-y-2"
+                    className={`border-l-2 ${accentBorder} px-4 py-3 space-y-2 hover:bg-surface-elevated/30 transition-colors`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <span className="text-xs font-mono text-ink-muted tabular-nums">#{idx + 1}</span>
-                          <span className="text-xs font-mono font-semibold text-accent">
+                          <span className="text-xs font-mono font-medium text-accent">
                             {finding.rule_id || 'RULE'}
                           </span>
-                          <Chip label={finding.severity} tone={severityTone(finding.severity)} />
-                          <Chip label={finding.category} tone="neutral" />
+                          <Chip label={finding.severity} tone={severityTone(finding.severity)} variant="dot" />
+                          <span className="text-xs text-ink-muted capitalize">{finding.category}</span>
                         </div>
                         <div className="text-sm font-medium text-ink-primary">{finding.title}</div>
                         <p className="text-xs text-ink-secondary leading-relaxed">{finding.description}</p>
                       </div>
 
-                      <div className="text-right shrink-0">
-                        <span className="text-sm font-mono font-semibold text-verdict-malicious-fg tabular-nums">
+                      <div className="text-right shrink-0 w-24 space-y-1.5">
+                        <span className={`block text-sm font-semibold tabular-nums ${ptsText}`}>
                           +{pts} pts
                         </span>
+                        <div className="h-1 w-full rounded-sm bg-surface-elevated overflow-hidden">
+                          <div
+                            className={`h-full rounded-sm ${barFill}`}
+                            style={{ width: `${pct}%` }}
+                            aria-hidden="true"
+                          />
+                        </div>
                       </div>
-                    </div>
-
-                    <div className="h-1.5 w-full rounded-full bg-surface-elevated overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-verdict-malicious-accent"
-                        style={{ width: `${pct}%` }}
-                        aria-hidden="true"
-                      />
                     </div>
                   </div>
                 );
@@ -144,26 +161,23 @@ export function WhyPanel({ investigation }: WhyPanelProps) {
           )}
 
           {breakdownEntries.length > 0 && (
-            <div className="pt-4 border-t border-line-subtle space-y-3">
+            <div className="px-4 py-3.5 border-t border-line-subtle bg-surface-inset/40 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-ink-secondary">
                   Category score breakdown (rule engine {investigation.scoreVersion || 'current'})
                 </span>
-                <span className="font-mono text-ink-muted tabular-nums">
+                <span className="text-ink-muted tabular-nums">
                   {Math.round(breakdownSum) === finalScore
                     ? `Category sum: ${Math.round(breakdownSum)}/${finalScore}`
                     : `Partial categories: ${Math.round(breakdownSum)} / total ${finalScore}`}
                 </span>
               </div>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5">
                 {breakdownEntries.map(([category, pts]) => (
-                  <div
-                    key={category}
-                    className="p-3 rounded-lg border border-line-subtle bg-surface-raised space-y-1.5"
-                  >
+                  <div key={category} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-ink-secondary capitalize">{category}</span>
-                      <span className="font-mono font-semibold text-ink-primary tabular-nums">
+                      <span className="text-ink-secondary capitalize">{category}</span>
+                      <span className="font-semibold text-ink-primary tabular-nums">
                         +{Math.round(Number(pts))}
                       </span>
                     </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { Activity, Clock, Layers, Plug, ShieldAlert } from 'lucide-react';
+import { Activity, ChevronRight, Clock, Layers, Plug, ShieldAlert } from 'lucide-react';
 import { ApiError } from '../../lib/api/client';
 import type {
   ConnectorListResponse,
@@ -95,16 +95,16 @@ export function AttentionStrip({
   const latestInvestigation = recentData?.investigations?.[0];
 
   const cardBase =
-    'block rounded-lg border border-line-subtle bg-surface-raised p-4 hover:border-line-strong transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
+    'flex flex-col justify-between min-h-[112px] rounded-lg border border-line-subtle bg-surface-raised p-4 hover:border-line-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring';
 
   return (
     <section aria-label="Attention summary" className="space-y-3">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {/* 1. Unreviewed Malicious */}
         <Link href="/investigations?verdict=malicious" className={cardBase}>
           <div className="flex items-center justify-between gap-2 text-xs font-medium text-ink-secondary">
             <span>Malicious to review</span>
-            <ShieldAlert className="w-4 h-4 text-verdict-malicious-fg shrink-0" aria-hidden="true" />
+            <ShieldAlert className="w-4 h-4 text-verdict-malicious-accent shrink-0" aria-hidden="true" />
           </div>
           {maliciousLoading ? (
             <div className="mt-2 space-y-2">
@@ -119,21 +119,32 @@ export function AttentionStrip({
               </p>
             </div>
           ) : (
-            <div className="mt-2 space-y-1">
+            <div className="mt-2 flex flex-col justify-between flex-1 gap-2">
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-semibold font-mono tabular-nums text-verdict-malicious-fg">
+                <span
+                  className={
+                    maliciousStats.count > 0
+                      ? 'text-[28px] leading-none font-semibold tabular-nums text-verdict-malicious-fg'
+                      : 'text-[28px] leading-none font-semibold tabular-nums text-ink-primary'
+                  }
+                >
                   {maliciousStats.count}
                 </span>
                 {phishingTotal > 0 && (
-                  <span className="text-xs font-mono text-verdict-phishing-fg">
+                  <span className="text-xs font-medium tabular-nums text-verdict-phishing-fg">
                     +{phishingTotal} phishing
                   </span>
                 )}
               </div>
-              <p className="text-xs text-ink-muted">
-                {maliciousStats.isExactUnreviewed
-                  ? `${maliciousStats.total} total malicious · Filter queue →`
-                  : `${maliciousStats.total} total · Review status capped`}
+              <p className="text-xs text-ink-muted inline-flex items-center gap-1">
+                <span>
+                  {maliciousStats.isExactUnreviewed
+                    ? `${maliciousStats.total} total malicious · Filter queue`
+                    : `${maliciousStats.total} total · Review status capped`}
+                </span>
+                {maliciousStats.isExactUnreviewed && (
+                  <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
               </p>
             </div>
           )}
@@ -143,7 +154,7 @@ export function AttentionStrip({
         <Link href="/investigations?verdict=suspicious" className={cardBase}>
           <div className="flex items-center justify-between gap-2 text-xs font-medium text-ink-secondary">
             <span>Suspicious to review</span>
-            <Activity className="w-4 h-4 text-verdict-suspicious-fg shrink-0" aria-hidden="true" />
+            <Activity className="w-4 h-4 text-verdict-suspicious-accent shrink-0" aria-hidden="true" />
           </div>
           {suspiciousLoading ? (
             <div className="mt-2 space-y-2">
@@ -158,14 +169,25 @@ export function AttentionStrip({
               </p>
             </div>
           ) : (
-            <div className="mt-2 space-y-1">
-              <div className="text-2xl font-semibold font-mono tabular-nums text-verdict-suspicious-fg">
+            <div className="mt-2 flex flex-col justify-between flex-1 gap-2">
+              <div
+                className={
+                  suspiciousStats.count > 0
+                    ? 'text-[28px] leading-none font-semibold tabular-nums text-verdict-suspicious-fg'
+                    : 'text-[28px] leading-none font-semibold tabular-nums text-ink-primary'
+                }
+              >
                 {suspiciousStats.count}
               </div>
-              <p className="text-xs text-ink-muted">
-                {suspiciousStats.isExactUnreviewed
-                  ? `${suspiciousStats.total} total suspicious · Filter queue →`
-                  : `${suspiciousStats.total} total · Review status capped`}
+              <p className="text-xs text-ink-muted inline-flex items-center gap-1">
+                <span>
+                  {suspiciousStats.isExactUnreviewed
+                    ? `${suspiciousStats.total} total suspicious · Filter queue`
+                    : `${suspiciousStats.total} total · Review status capped`}
+                </span>
+                {suspiciousStats.isExactUnreviewed && (
+                  <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
               </p>
             </div>
           )}
@@ -193,9 +215,9 @@ export function AttentionStrip({
               </p>
             </div>
           ) : (
-            <div className="mt-2 space-y-1">
+            <div className="mt-2 flex flex-col justify-between flex-1 gap-2">
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-semibold font-mono tabular-nums text-ink-primary">
+                <span className="text-[28px] leading-none font-semibold tabular-nums text-ink-primary">
                   {queueDepth}
                 </span>
                 {failedJobs > 0 && (
@@ -204,8 +226,9 @@ export function AttentionStrip({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-ink-muted">
-                Worker mode: {jobsData.mode} · View queued →
+              <p className="text-xs text-ink-muted inline-flex items-center gap-1">
+                <span>Worker mode: {jobsData.mode} · View queued</span>
+                <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
               </p>
             </div>
           )}
@@ -230,17 +253,17 @@ export function AttentionStrip({
               </p>
             </div>
           ) : !latestInvestigation ? (
-            <div className="mt-2 space-y-1">
+            <div className="mt-2 flex flex-col justify-between flex-1 gap-2">
               <div className="text-base font-semibold text-ink-secondary">None yet</div>
               <p className="text-xs text-ink-muted">No messages ingested</p>
             </div>
           ) : (
-            <div className="mt-2 space-y-1 min-w-0">
-              <div className="text-lg font-semibold text-ink-primary truncate">
+            <div className="mt-2 flex flex-col justify-between flex-1 gap-2 min-w-0">
+              <div className="text-base font-semibold text-ink-primary truncate leading-snug pt-0.5">
                 <RelativeTime
                   iso={latestInvestigation.createdAt}
                   showTooltip={false}
-                  className="text-lg font-semibold text-ink-primary"
+                  className="text-base font-semibold text-ink-primary"
                 />
               </div>
               <p className="text-xs font-mono text-ink-muted truncate">
@@ -252,10 +275,10 @@ export function AttentionStrip({
         </Link>
       </div>
 
-      {/* 5. Connector Health Bar (role-honest) */}
+      {/* 5. Connector Health Bar (role-honest, calm enterprise copy) */}
       <Card>
         <Card.Body className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-sm">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-xs sm:text-sm">
             <Plug className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
             <span className="font-medium text-ink-primary whitespace-nowrap shrink-0">Connector health:</span>
             {!canReadConnectors ? (
@@ -265,9 +288,23 @@ export function AttentionStrip({
             ) : connectorsLoading ? (
               <Skeleton className="h-4 w-44" />
             ) : connectorsError || !connectorsData ? (
-              <span className="text-xs text-status-warning-fg">
-                Unavailable — {errorReason(connectorsError, 'Unable to load mail connectors')}
-              </span>
+              (() => {
+                const rawReason = errorReason(connectorsError, 'Unable to load mail connectors');
+                const isDisabledHint = /connectors_enabled|disabled/i.test(rawReason);
+                return isDisabledHint ? (
+                  <span
+                    className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-secondary"
+                    title={rawReason}
+                  >
+                    <Chip label="Disabled" tone="neutral" variant="dot" />
+                    <span className="text-ink-muted">Mail ingestion connectors are turned off; upload or CLI active.</span>
+                  </span>
+                ) : (
+                  <span className="text-xs text-status-warning-fg">
+                    Unavailable — {rawReason}
+                  </span>
+                );
+              })()
             ) : connectorsData.total === 0 ? (
               <span className="text-xs text-ink-secondary">
                 No mailbox connectors configured; ingest runs via upload or CLI
@@ -281,6 +318,7 @@ export function AttentionStrip({
                     <Chip
                       label={`${enabled.length}/${connectorsData.total} active`}
                       tone={failing.length > 0 ? 'warning' : enabled.length > 0 ? 'pass' : 'neutral'}
+                      variant="dot"
                     />
                     {failing.length > 0 && (
                       <span className="text-verdict-malicious-fg">
@@ -296,9 +334,10 @@ export function AttentionStrip({
           {canReadConnectors && (
             <Link
               href="/admin"
-              className="text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
+              className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
             >
-              Manage connectors →
+              <span>Manage connectors</span>
+              <ChevronRight className="w-3 h-3" aria-hidden="true" />
             </Link>
           )}
         </Card.Body>

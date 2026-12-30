@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { Brain, CheckSquare } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { ApiError } from '../../lib/api/client';
 import type { BrainStatus, FeedbackListResponse } from '../../lib/api/types';
 import { Card } from '../ui/Card';
@@ -46,16 +46,14 @@ export function SecondaryMetrics({
           actions={
             <Link
               href="/brain"
-              className="text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
             >
-              Brain &amp; Drift →
+              <span>Brain &amp; Drift</span>
+              <ChevronRight className="w-3 h-3" aria-hidden="true" />
             </Link>
           }
         >
-          <Card.Title className="flex items-center gap-2 text-base">
-            <Brain className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
-            <span>Advisory classifier evaluation</span>
-          </Card.Title>
+          <Card.Title>Advisory classifier evaluation</Card.Title>
           <Card.Description>
             Secondary ML risk signal; deterministic rules control investigation verdicts.
           </Card.Description>
@@ -65,12 +63,13 @@ export function SecondaryMetrics({
           {brainLoading ? (
             <SkeletonText lines={3} />
           ) : brainError || !hasModelMetrics || !brainData ? (
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Chip
                 label={brainError ? 'Metrics unavailable' : 'Advisory model offline'}
                 tone="warning"
+                variant="dot"
               />
-              <p className="text-sm text-ink-secondary">
+              <p className="text-xs sm:text-sm text-ink-secondary">
                 {brainError
                   ? `Unavailable (${formatError(brainError, 'Brain endpoint error')}).`
                   : 'No signed holdout model is loaded in this runtime.'}{' '}
@@ -90,11 +89,11 @@ export function SecondaryMetrics({
                   <div className="text-xs font-medium text-ink-secondary">
                     Holdout classification accuracy
                   </div>
-                  <div className="text-2xl font-semibold font-mono tabular-nums text-ink-primary">
+                  <div className="text-2xl font-semibold tabular-nums text-ink-primary">
                     {(accuracy! * 100).toFixed(1)}%
                   </div>
                 </div>
-                <Chip label={`Brain v${brainData.version}`} tone="info" />
+                <Chip label={`Brain v${brainData.version}`} tone="info" variant="dot" />
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
@@ -123,16 +122,14 @@ export function SecondaryMetrics({
           actions={
             <Link
               href="/reports"
-              className="text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded px-1"
             >
-              Security Reports →
+              <span>Security Reports</span>
+              <ChevronRight className="w-3 h-3" aria-hidden="true" />
             </Link>
           }
         >
-          <Card.Title className="flex items-center gap-2 text-base">
-            <CheckSquare className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
-            <span>Analyst feedback activity</span>
-          </Card.Title>
+          <Card.Title>Analyst feedback activity</Card.Title>
           <Card.Description>
             Recorded verdict reviews used to monitor false positives and drift.
           </Card.Description>
@@ -143,28 +140,28 @@ export function SecondaryMetrics({
             <SkeletonText lines={3} />
           ) : feedbackError || !feedbackData ? (
             <div className="space-y-1.5">
-              <Chip label="Unavailable" tone="warning" />
-              <p className="text-sm text-ink-secondary">
+              <Chip label="Unavailable" tone="warning" variant="dot" />
+              <p className="text-xs sm:text-sm text-ink-secondary">
                 {formatError(feedbackError, 'Unable to read analyst feedback metrics.')}
               </p>
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="rounded-md border border-line-subtle bg-surface-inset/50 p-2.5">
-                  <div className="text-lg font-semibold font-mono tabular-nums text-verdict-benign-fg">
+              <div className="grid grid-cols-3 divide-x divide-line-subtle border-y border-line-subtle py-2.5 text-center">
+                <div className="px-2">
+                  <div className="text-xl font-semibold tabular-nums text-ink-primary">
                     {correctCount}
                   </div>
                   <div className="text-xs text-ink-muted">Confirmed</div>
                 </div>
-                <div className="rounded-md border border-line-subtle bg-surface-inset/50 p-2.5">
-                  <div className="text-lg font-semibold font-mono tabular-nums text-verdict-suspicious-fg">
+                <div className="px-2">
+                  <div className="text-xl font-semibold tabular-nums text-ink-primary">
                     {fpCount}
                   </div>
                   <div className="text-xs text-ink-muted">False positive</div>
                 </div>
-                <div className="rounded-md border border-line-subtle bg-surface-inset/50 p-2.5">
-                  <div className="text-lg font-semibold font-mono tabular-nums text-verdict-malicious-fg">
+                <div className="px-2">
+                  <div className="text-xl font-semibold tabular-nums text-ink-primary">
                     {fnCount}
                   </div>
                   <div className="text-xs text-ink-muted">False negative</div>

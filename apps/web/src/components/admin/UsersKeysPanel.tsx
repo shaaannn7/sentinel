@@ -234,7 +234,7 @@ export function UsersKeysPanel({
               <button
                 type="submit"
                 disabled={createUser.isPending}
-                className="min-h-[38px] rounded-md bg-accent text-accent-fg font-semibold px-3 py-1.5 hover:bg-accent-hover transition-colors disabled:opacity-50"
+                className="min-h-[38px] rounded-md bg-accent-fill text-accent-fill-fg font-semibold px-3 py-1.5 hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
               >
                 {createUser.isPending ? 'Adding…' : 'Add User'}
               </button>
@@ -351,7 +351,7 @@ export function UsersKeysPanel({
               <button
                 type="submit"
                 disabled={createKey.isPending}
-                className="min-h-[38px] rounded-md bg-accent text-accent-fg font-semibold px-4 py-1.5 hover:bg-accent-hover transition-colors disabled:opacity-50"
+                className="min-h-[38px] rounded-md bg-accent-fill text-accent-fill-fg font-semibold px-4 py-1.5 hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
               >
                 {createKey.isPending ? 'Issuing…' : 'Issue API Key'}
               </button>

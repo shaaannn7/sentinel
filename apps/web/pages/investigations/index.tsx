@@ -249,7 +249,7 @@ export default function InvestigationsPage() {
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center justify-center min-h-[36px] rounded-md bg-accent px-4 py-1.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors"
+              className="inline-flex items-center justify-center min-h-[36px] rounded-md bg-accent-fill px-4 py-1.5 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover transition-colors"
             >
               Clear filters
             </button>
@@ -262,7 +262,7 @@ export default function InvestigationsPage() {
           emptyAction: canCreate ? (
             <Link
               href="/investigations/new"
-              className="inline-flex items-center gap-2 min-h-[36px] rounded-md bg-accent px-4 py-1.5 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors"
+              className="inline-flex items-center gap-2 min-h-[36px] rounded-md bg-accent-fill px-4 py-1.5 text-sm font-semibold text-accent-fill-fg hover:bg-accent-fill-hover transition-colors"
             >
               <FileUp className="w-4 h-4" aria-hidden="true" />
               <span>Upload your first email</span>
@@ -300,7 +300,7 @@ export default function InvestigationsPage() {
               {canCreate && (
                 <Link
                   href="/investigations/new"
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-semibold text-xs hover:bg-accent-fill-hover transition-colors"
                 >
                   <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Upload email</span>

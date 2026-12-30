@@ -163,7 +163,7 @@ body {
 .glass-panel {
   background: var(--bg-surface-raised);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .kbd-key {

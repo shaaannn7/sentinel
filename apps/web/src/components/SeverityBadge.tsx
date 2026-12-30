@@ -31,8 +31,8 @@ export default function SeverityBadge({
   const colorClass = severityColors[severity];
 
   return (
-    <span className={`inline-flex items-center gap-1.5 font-medium border rounded-full ${sizeClasses[size]} ${colorClass}`}>
-      {showDot && <span className="w-2 h-2 rounded-full bg-current opacity-80" aria-hidden="true" />}
+    <span className={`inline-flex items-center gap-1.5 font-medium border rounded-md ${sizeClasses[size]} ${colorClass}`}>
+      {showDot && <span className="w-1.5 h-1.5 rounded-full bg-current opacity-85" aria-hidden="true" />}
       <span>{label}</span>
     </span>
   );

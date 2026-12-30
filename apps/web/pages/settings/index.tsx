@@ -213,7 +213,7 @@ export default function SettingsPage() {
                     <div className="flex flex-wrap items-center gap-3">
                       <button
                         type="submit"
-                        className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent text-accent-fg hover:bg-accent-hover transition-colors"
+                        className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent-fill text-accent-fill-fg hover:bg-accent-fill-hover transition-colors"
                       >
                         Save Session Key
                       </button>
@@ -282,7 +282,7 @@ export default function SettingsPage() {
                           />
                           <button
                             type="submit"
-                            className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent text-accent-fg font-semibold text-xs hover:bg-accent-hover transition-colors"
+                            className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-semibold text-xs hover:bg-accent-fill-hover transition-colors"
                           >
                             Verify &amp; Enable
                           </button>

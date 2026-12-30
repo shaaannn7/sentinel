@@ -144,11 +144,11 @@ export default function UploadDropzone({
 
       {expanded ? (
         <div className="flex flex-col items-center text-center gap-3 py-2">
-          <div className="w-10 h-10 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center text-accent">
+          <div className="w-9 h-9 rounded-md bg-surface-elevated border border-line-subtle flex items-center justify-center text-ink-secondary">
             {disabled ? (
-              <Loader2 className="w-5 h-5 motion-safe:animate-spin" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
             ) : (
-              <FileUp className="w-5 h-5" aria-hidden="true" />
+              <FileUp className="w-4 h-4" aria-hidden="true" />
             )}
           </div>
           <div className="space-y-1">
@@ -166,7 +166,7 @@ export default function UploadDropzone({
             type="button"
             onClick={() => inputRef.current?.click()}
             disabled={disabled}
-            className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 min-h-[34px] rounded-md bg-accent-fill px-3.5 py-1.5 text-sm font-medium text-accent-fill-fg hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
             <span>{disabled ? 'Uploading email…' : buttonLabel}</span>
@@ -175,7 +175,7 @@ export default function UploadDropzone({
       ) : (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-md bg-accent/15 border border-accent/30 flex items-center justify-center text-accent shrink-0">
+            <div className="w-8 h-8 rounded-md bg-surface-elevated border border-line-subtle flex items-center justify-center text-ink-secondary shrink-0">
               {disabled ? (
                 <Loader2 className="w-4 h-4 motion-safe:animate-spin" aria-hidden="true" />
               ) : (
@@ -189,7 +189,7 @@ export default function UploadDropzone({
                   : 'Submit an email for triage or drop a file anywhere'}
               </div>
               <p id={helperId} className="text-xs text-ink-muted flex items-center gap-1.5 flex-wrap">
-                <ShieldCheck className="w-3.5 h-3.5 text-status-success-fg shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-3.5 h-3.5 text-verdict-benign-accent shrink-0" aria-hidden="true" />
                 <span>Accepts .eml or .msg (max 10 MB) · Attachments are never executed</span>
               </p>
             </div>
@@ -199,7 +199,7 @@ export default function UploadDropzone({
             type="button"
             onClick={() => inputRef.current?.click()}
             disabled={disabled}
-            className="inline-flex items-center justify-center gap-2 min-h-[40px] rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg hover:bg-accent-hover transition-colors disabled:opacity-50 shrink-0"
+            className="inline-flex items-center justify-center gap-2 min-h-[34px] rounded-md bg-accent-fill px-3.5 py-1.5 text-xs sm:text-sm font-medium text-accent-fill-fg hover:bg-accent-fill-hover transition-colors disabled:opacity-50 shrink-0"
           >
             <FileUp className="w-4 h-4" aria-hidden="true" />
             <span>{disabled ? 'Analyzing…' : 'Upload email'}</span>

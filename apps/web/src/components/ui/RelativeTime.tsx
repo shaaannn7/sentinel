@@ -55,7 +55,7 @@ export function RelativeTime({ iso, now, showTooltip = true, className }: Relati
       tabIndex={showTooltip ? 0 : undefined}
       className={cn(
         'text-xs text-ink-secondary tabular-nums rounded-sm',
-        showTooltip && 'underline decoration-dotted decoration-line-control underline-offset-2 cursor-help',
+        showTooltip && 'hover:underline hover:decoration-dotted hover:decoration-line-control hover:text-ink-primary focus-visible:underline underline-offset-2 cursor-help transition-colors',
         className,
       )}
     >

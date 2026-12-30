@@ -36,7 +36,7 @@ export default function StatusBadge({ label, type, size = 'md' }: StatusBadgePro
     verdictColors[type as VerdictType] || statusColors[type as StatusType] || verdictColors.unknown;
 
   return (
-    <span className={`inline-flex items-center font-medium border rounded-full ${sizeClasses[size]} ${colorClass}`}>
+    <span className={`inline-flex items-center font-medium border rounded-md ${sizeClasses[size]} ${colorClass}`}>
       {label}
     </span>
   );

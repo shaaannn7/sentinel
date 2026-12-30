@@ -62,7 +62,7 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
               className={cn(
                 'flex items-center gap-1.5 px-3 min-h-[34px] rounded text-xs font-medium transition-colors',
                 viewMode === 'html'
-                  ? 'bg-accent text-accent-fg font-semibold'
+                  ? 'bg-accent-fill text-accent-fill-fg font-semibold'
                   : 'text-ink-secondary hover:text-ink-primary',
               )}
             >
@@ -78,7 +78,7 @@ export const SafeEmailBody: React.FC<SafeEmailBodyProps> = ({ htmlBody, textBody
               className={cn(
                 'flex items-center gap-1.5 px-3 min-h-[34px] rounded text-xs font-medium transition-colors',
                 viewMode === 'text'
-                  ? 'bg-accent text-accent-fg font-semibold'
+                  ? 'bg-accent-fill text-accent-fill-fg font-semibold'
                   : 'text-ink-secondary hover:text-ink-primary',
               )}
             >

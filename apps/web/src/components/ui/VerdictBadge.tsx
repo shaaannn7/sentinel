@@ -7,6 +7,7 @@ export type VerdictSize = 'sm' | 'md' | 'lg';
 interface VerdictStyle {
   symbol: string;
   label: string;
+  symbolColor: string;
   classes: string;
 }
 
@@ -14,34 +15,39 @@ const VERDICT_CONFIG: Record<VerdictVariant, VerdictStyle> = {
   malicious: {
     symbol: '▲',
     label: 'MALICIOUS',
-    classes: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border',
+    symbolColor: 'text-verdict-malicious-accent',
+    classes: 'bg-verdict-malicious-bg text-verdict-malicious-fg border-verdict-malicious-border border-l-2 border-l-verdict-malicious-accent',
   },
   phishing: {
     symbol: '▲',
     label: 'PHISHING',
-    classes: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border',
+    symbolColor: 'text-verdict-phishing-accent',
+    classes: 'bg-verdict-phishing-bg text-verdict-phishing-fg border-verdict-phishing-border border-l-2 border-l-verdict-phishing-accent',
   },
   suspicious: {
     symbol: '●',
     label: 'SUSPICIOUS',
-    classes: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border',
+    symbolColor: 'text-verdict-suspicious-accent',
+    classes: 'bg-verdict-suspicious-bg text-verdict-suspicious-fg border-verdict-suspicious-border border-l-2 border-l-verdict-suspicious-accent',
   },
   benign: {
     symbol: '✓',
     label: 'BENIGN',
-    classes: 'bg-verdict-benign-bg text-verdict-benign-fg border-verdict-benign-border',
+    symbolColor: 'text-verdict-benign-accent',
+    classes: 'bg-surface-elevated text-ink-secondary border-line-subtle border-l-2 border-l-verdict-benign-accent',
   },
   unknown: {
     symbol: '?',
     label: 'UNKNOWN',
-    classes: 'bg-verdict-unknown-bg text-verdict-unknown-fg border-verdict-unknown-border',
+    symbolColor: 'text-verdict-unknown-accent',
+    classes: 'bg-verdict-unknown-bg text-verdict-unknown-fg border-verdict-unknown-border border-l-2 border-l-verdict-unknown-accent',
   },
 };
 
 const SIZE_CLASSES: Record<VerdictSize, string> = {
   sm: 'px-2 py-0.5 text-xs gap-1.5',
-  md: 'px-2.5 py-1 text-sm gap-1.5',
-  lg: 'px-3 py-1.5 text-base gap-2',
+  md: 'px-2.5 py-1 text-xs gap-1.5',
+  lg: 'px-3 py-1.5 text-sm gap-2',
 };
 
 export function normalizeVerdictVariant(raw?: string | null): VerdictVariant {
@@ -72,13 +78,13 @@ export function VerdictBadge({ verdict, label, size = 'md', className }: Verdict
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-md border font-semibold whitespace-nowrap select-none leading-none',
+        'inline-flex items-center rounded-sm border font-medium tracking-wide whitespace-nowrap select-none leading-none',
         cfg.classes,
         SIZE_CLASSES[size],
         className,
       )}
     >
-      <span aria-hidden="true" className="font-mono">
+      <span aria-hidden="true" className={cn('leading-none', cfg.symbolColor)}>
         {cfg.symbol}
       </span>
       <span>{displayLabel}</span>
