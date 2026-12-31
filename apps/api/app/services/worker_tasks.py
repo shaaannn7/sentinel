@@ -112,25 +112,27 @@ def offline_parsing_sandbox() -> Iterator[None]:
         _OFFLINE_ISOLATION_ACTIVE.reset(token)
 
 
-def apply_worker_resource_limits() -> None:
-    """Tighten CPU/address-space rlimits inside forked RQ child job processes on POSIX."""
+def apply_worker_resource_limits() -> tuple[int, int] | None:
+    """Tighten soft RLIMIT_CPU relative to current CPU usage; return previous limits to restore."""
     try:
         import resource
     except ImportError:
-        return
+        return None
 
     cpu_limit = max(5, int(settings.WORKER_CPU_LIMIT_SECONDS))
     try:
         # Compute relative to current process CPU usage so a long-lived worker isn't killed immediately.
         usage = resource.getrusage(resource.RUSAGE_SELF)
         deadline_cpu = int(usage.ru_utime + usage.ru_stime) + cpu_limit
-        soft_cpu, hard_cpu = resource.getrlimit(resource.RLIMIT_CPU)
-        new_soft = deadline_cpu if hard_cpu == resource.RLIM_INFINITY else min(deadline_cpu, hard_cpu)
-        target_hard = hard_cpu if hard_cpu != resource.RLIM_INFINITY else new_soft
-        if soft_cpu == resource.RLIM_INFINITY or new_soft < soft_cpu:
-            resource.setrlimit(resource.RLIMIT_CPU, (new_soft, target_hard))
+        prev_soft, prev_hard = resource.getrlimit(resource.RLIMIT_CPU)
+        new_soft = deadline_cpu if prev_hard == resource.RLIM_INFINITY else min(deadline_cpu, prev_hard)
+        # Keep prev_hard intact so in-process callers (e.g., rq.SimpleWorker / pytest) can restore it.
+        if prev_soft == resource.RLIM_INFINITY or new_soft < prev_soft:
+            resource.setrlimit(resource.RLIMIT_CPU, (new_soft, prev_hard))
+            return (prev_soft, prev_hard)
     except (OSError, ValueError):
         logger.debug("Unable to tighten RLIMIT_CPU in worker child", exc_info=True)
+    return None
 
 
 def _sync_artifact_children(
@@ -385,10 +387,9 @@ def run_investigation_job(
     except Exception:
         retry_exhausted = True
 
-    # Only clamp process-wide RLIMIT_CPU inside a dedicated forked RQ child job.
-    # Running it inline permanently kills the parent API server or pytest process after 45 CPU seconds.
-    if current_job is not None:
-        apply_worker_resource_limits()
+    # Keep hard RLIMIT_CPU unchanged and restore soft limit after the job so rq.SimpleWorker/pytest
+    # (which run jobs in-process without fork()) are never permanently clamped to 45 CPU seconds.
+    prev_cpu_limits = apply_worker_resource_limits() if current_job is not None else None
 
     try:
         try:
@@ -425,6 +426,13 @@ def run_investigation_job(
                     retry_exhausted=retry_exhausted,
                 )
     finally:
+        if prev_cpu_limits is not None:
+            try:
+                import resource
+
+                resource.setrlimit(resource.RLIMIT_CPU, prev_cpu_limits)
+            except (OSError, ValueError):
+                logger.debug("Unable to restore RLIMIT_CPU after worker job", exc_info=True)
         if active_acquired and conn is not None:
             release_tenant_active_slot(tenant_id, conn)
         release_tenant_queue_slot(tenant_id, conn)
