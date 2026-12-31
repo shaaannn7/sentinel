@@ -121,8 +121,11 @@ def apply_worker_resource_limits() -> None:
 
     cpu_limit = max(5, int(settings.WORKER_CPU_LIMIT_SECONDS))
     try:
+        # Compute relative to current process CPU usage so a long-lived worker isn't killed immediately.
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        deadline_cpu = int(usage.ru_utime + usage.ru_stime) + cpu_limit
         soft_cpu, hard_cpu = resource.getrlimit(resource.RLIMIT_CPU)
-        new_soft = cpu_limit if hard_cpu == resource.RLIM_INFINITY else min(cpu_limit, hard_cpu)
+        new_soft = deadline_cpu if hard_cpu == resource.RLIM_INFINITY else min(deadline_cpu, hard_cpu)
         target_hard = hard_cpu if hard_cpu != resource.RLIM_INFINITY else new_soft
         if soft_cpu == resource.RLIM_INFINITY or new_soft < soft_cpu:
             resource.setrlimit(resource.RLIMIT_CPU, (new_soft, target_hard))
@@ -365,7 +368,6 @@ def run_investigation_job(
     trace_carrier: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """RQ worker entrypoint executing an investigation with rlimits, request_id, and fairness accounting."""
-    apply_worker_resource_limits()
     token = set_request_id(request_id)
     tenant_token = set_tenant_id(tenant_id)
     job_token = set_job_id(job_id)
@@ -374,6 +376,7 @@ def run_investigation_job(
     active_acquired = False
     retry_exhausted = True
 
+    current_job = None
     try:
         current_job = get_current_job()
         if current_job is not None:
@@ -381,6 +384,11 @@ def run_investigation_job(
             retry_exhausted = int(retries_left) <= 0
     except Exception:
         retry_exhausted = True
+
+    # Only clamp process-wide RLIMIT_CPU inside a dedicated forked RQ child job.
+    # Running it inline permanently kills the parent API server or pytest process after 45 CPU seconds.
+    if current_job is not None:
+        apply_worker_resource_limits()
 
     try:
         try:
