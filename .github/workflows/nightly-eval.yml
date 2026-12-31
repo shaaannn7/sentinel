@@ -28,11 +28,11 @@ jobs:
 
       - name: Execute evaluation suite on held-out corpus
         run: |
-          python -m app.eval.run --split test --out eval-nightly.json
+          python -m app.eval.run --split test > eval-nightly.json
           python - <<'PY'
           import json
           report = json.load(open("eval-nightly.json"))
-          det = report["systems"]["deterministic_only"]
+          det = report["detection"]["layers"]["deterministic_only"]
           llm = report.get("llm_eval", {})
           assert det["f1"] >= 0.90, f"Deterministic F1 regression: {det}"
           if "valid_citation_rate" in llm:
