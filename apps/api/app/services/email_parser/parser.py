@@ -33,6 +33,8 @@ _IP_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:.]+(?![\w:])")
 _DOMAIN_RE = re.compile(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_MULTIPART_CT_RE = re.compile(rb"(?i)^content-type\s*:\s*multipart/")
+_BOUNDARY_PARAM_RE = re.compile(rb'(?i);\s*boundary\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s;]+))')
 
 
 def _check_deadline(deadline: float) -> None:
@@ -69,6 +71,61 @@ def _extract_safe_headers(msg: Message, max_count: int, max_len: int) -> list[Em
             )
         )
     return headers
+
+
+def _check_raw_mime_depth(raw_bytes: bytes, max_depth: int, deadline: float) -> None:
+    """Iteratively reject deeply nested multipart payloads before stdlib recursive parsing."""
+    active_boundaries: list[bytes] = []
+    in_headers = True
+    current_ct_lines: list[bytes] = []
+
+    def _flush_ct() -> None:
+        if not current_ct_lines:
+            return
+        header = b" ".join(part.strip() for part in current_ct_lines)
+        current_ct_lines.clear()
+        if not _MULTIPART_CT_RE.match(header):
+            return
+        match = _BOUNDARY_PARAM_RE.search(header)
+        if not match:
+            return
+        boundary = match.group(1) or match.group(2) or match.group(3)
+        if not boundary:
+            return
+        active_boundaries.append(boundary)
+        if len(active_boundaries) > max_depth:
+            raise ValueError(f"MIME nesting exceeds the configured limit of {max_depth}")
+
+    for line_idx, raw_line in enumerate(raw_bytes.split(b"\n")):
+        if line_idx % 256 == 0:
+            _check_deadline(deadline)
+        line = raw_line.rstrip(b"\r")
+        if in_headers:
+            if not line:
+                _flush_ct()
+                in_headers = False
+                continue
+            if line[:1] in (b" ", b"\t"):
+                if current_ct_lines:
+                    current_ct_lines.append(line)
+            else:
+                _flush_ct()
+                if line.lower().startswith(b"content-type:"):
+                    current_ct_lines.append(line)
+            continue
+
+        if active_boundaries and line.startswith(b"--"):
+            stripped = line.rstrip(b" \t")
+            for idx in range(len(active_boundaries) - 1, -1, -1):
+                bnd = active_boundaries[idx]
+                if stripped == b"--" + bnd + b"--":
+                    del active_boundaries[idx:]
+                    break
+                if stripped == b"--" + bnd:
+                    del active_boundaries[idx + 1 :]
+                    in_headers = True
+                    break
+    _flush_ct()
 
 
 def _validate_mime_tree(msg: Message, max_depth: int, max_parts: int, deadline: float) -> None:
@@ -110,6 +167,7 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
     deadline = time.monotonic() + timeout
 
     effective_depth = settings.MAX_MIME_DEPTH if max_mime_depth is None else max_mime_depth
+    _check_raw_mime_depth(raw_bytes, max_depth=effective_depth, deadline=deadline)
     try:
         msg: Message = email.message_from_bytes(raw_bytes, policy=policy.default)
     except RecursionError as exc:
