@@ -80,6 +80,17 @@ def test_redact_text_handles_dict_args():
 
 
 def test_end_to_end_api_logs_contain_zero_secret_leakage(monkeypatch, tmp_path):
+    import socket
+
+    real_getaddrinfo = socket.getaddrinfo
+    monkeypatch.setattr(
+        "app.services.threat_intel.socket.getaddrinfo",
+        lambda host, *args, **kwargs: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+            if str(host).lower() in {"hooks.example.org", "imap.example.org"}
+            else real_getaddrinfo(host, *args, **kwargs)
+        ),
+    )
     """Drive real API calls with canary secrets and scan every emitted JSON log line."""
     secret_password = "CanaryLoginPassword!9942"
     secret_connector = "CanaryImapSecretPassword!7711"
