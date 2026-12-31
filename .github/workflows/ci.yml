@@ -44,10 +44,6 @@ jobs:
 
       - name: Run Pytest & Coverage Suite
         run: |
-          free -h
-          (while true; do ps -eo pid,rss,comm --sort=-rss | head -n 4 | tr '\n' ' '; echo; sleep 5; done) &
-          MON_PID=$!
-          trap "kill $MON_PID 2>/dev/null || true" EXIT
           pytest -v --cov=app --cov-report=term-missing --cov-fail-under=75
 
       - name: Audit Python Dependencies & Generate CycloneDX SBOM
