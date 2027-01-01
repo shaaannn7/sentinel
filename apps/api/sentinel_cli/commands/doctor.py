@@ -106,7 +106,7 @@ def run_doctor(console: Console, err_console: Console, theme: ThemePalette) -> i
     try:
         from app.core.config import settings
         ai_prov = getattr(settings, "AI_PROVIDER", "mock") or "mock"
-        intel_prov = getattr(settings, "THREAT_INTEL_PROVIDER", "mock") or "mock"
+        intel_prov = getattr(settings, "THREAT_INTEL_PROVIDER", "not_configured") or "not_configured"
         has_key = bool(
             getattr(settings, "OPENAI_API_KEY", None)
             or os.environ.get("OPENAI_API_KEY")
@@ -115,7 +115,7 @@ def run_doctor(console: Console, err_console: Console, theme: ThemePalette) -> i
         )
     except Exception:
         ai_prov = os.environ.get("AI_PROVIDER", "mock")
-        intel_prov = os.environ.get("THREAT_INTEL_PROVIDER", "mock")
+        intel_prov = os.environ.get("THREAT_INTEL_PROVIDER", "not_configured")
         has_key = False
     key_state = "key configured" if has_key else "no external API key"
     if ai_prov != "mock" and not has_key:

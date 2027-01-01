@@ -54,7 +54,7 @@ def compute_status_summary(*, include_posture: bool = False) -> SystemStatus:
         )
         db_url = getattr(settings, "DATABASE_URL", "sqlite:///./sentinel.db")
         ai_provider = getattr(settings, "AI_PROVIDER", "mock") or "mock"
-        intel_provider = getattr(settings, "THREAT_INTEL_PROVIDER", "mock") or "mock"
+        intel_provider = getattr(settings, "THREAT_INTEL_PROVIDER", "not_configured") or "not_configured"
         ai_configured = bool(
             ai_provider == "mock"
             or getattr(settings, "OPENAI_API_KEY", None)
@@ -66,7 +66,7 @@ def compute_status_summary(*, include_posture: bool = False) -> SystemStatus:
         demo_mode = (demo_env or "false").lower() in ("1", "true", "yes")
         db_url = os.environ.get("DATABASE_URL", "sqlite:///./sentinel.db")
         ai_provider = os.environ.get("AI_PROVIDER", "mock")
-        intel_provider = os.environ.get("THREAT_INTEL_PROVIDER", "mock")
+        intel_provider = os.environ.get("THREAT_INTEL_PROVIDER", "not_configured")
         ai_configured = bool(ai_provider == "mock")
 
     db_kind = "PostgreSQL" if "postgres" in db_url.lower() else "SQLite"

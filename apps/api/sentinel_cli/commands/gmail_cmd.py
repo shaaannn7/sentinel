@@ -485,7 +485,8 @@ def run_gmail_scan(
             "history cursor held so rerunning `sentinel gmail scan` resumes safely.[/]"
         )
 
-    if report.third_party_ai_sent or report.third_party_ti_provider.lower() != "mock":
+    local_ti_modes = {"mock", "not_configured", "offline_blocklist", "none", ""}
+    if report.third_party_ai_sent or report.third_party_ti_provider.lower() not in local_ti_modes:
         console.print(
             f" [{theme.get('warn')}]{g.bang} External enrichment active: extracted evidence/indicators sent "
             f"(TI={safe_markup(report.third_party_ti_provider, defang=False)}, "

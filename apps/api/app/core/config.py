@@ -48,10 +48,12 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 30.0
     LLM_MOCK_ENABLED: bool = False
 
-    THREAT_INTEL_PROVIDER: str = "mock"
+    THREAT_INTEL_PROVIDER: str = "not_configured"
     THREAT_INTEL_API_KEY: str = ""
-    GEOLOCATION_PROVIDER: str = "mock"
+    THREAT_INTEL_BLOCKLIST_PATH: str = ""
+    GEOLOCATION_PROVIDER: str = "not_configured"
     GEOLOCATION_API_KEY: str = ""
+    AUTH_LIVE_DNS_ENABLED: bool = False
 
     STORE_RAW_EMAIL: bool = True
     MAX_UPLOAD_SIZE: int = 10_485_760

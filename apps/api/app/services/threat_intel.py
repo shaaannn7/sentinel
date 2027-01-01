@@ -1,18 +1,19 @@
-"""Threat intelligence service with comprehensive SSRF protection.
+"""Threat intelligence service with strict SSRF protection and honest defaults.
 
-Provides a deterministic mock ThreatIntelProvider that returns the same
-response for any given IP, Domain, or URL indicator. The response shape
-mirrors a typical STIX/TAXII-style enrichment payload so callers can be
-swapped to a real provider later without changing call sites.
+By default no indicator leaves the machine and no verdicts are invented:
+``NotConfiguredThreatIntelAdapter`` returns ``verdict="unknown"`` with
+``source="not_configured"``. Optional offline blocklists (via
+``THREAT_INTEL_BLOCKLIST_PATH``) match only explicit operator-supplied entries.
 """
 from __future__ import annotations
 
-import hashlib
 import ipaddress
+import json
+from pathlib import Path
 import socket
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Protocol
 from urllib.parse import urlparse
 
 from app.core.config import settings
@@ -252,28 +253,135 @@ def is_safe_url(url: str, *, resolve_dns: bool = False) -> bool:
 is_safe_for_external_lookup = is_safe_ip
 
 
-class ThreatIntelProvider:
-    """Deterministic mock threat-intel provider with SSRF defense, TTL cache, and circuit breaker."""
+class ThreatIntelAdapter(Protocol):
+    """Contract implemented by threat-intelligence backends."""
 
-    SOURCE_NAME = "mock-threat-intel"
-    _KNOWN_CATEGORIES = (
-        "malware",
-        "phishing",
-        "c2",
-        "ransomware",
-        "scanner",
-        "bruteforce",
-        "spam",
-        "tor-exit",
-    )
+    source_name: str
+
+    def lookup(
+        self,
+        indicator: str,
+        normalized: str,
+        indicator_type: IndicatorType,
+    ) -> ThreatIntelResult: ...
+
+
+class NotConfiguredThreatIntelAdapter:
+    """Default honest adapter that never generates verdicts or performs network I/O."""
+
+    source_name = "not_configured"
+
+    def __init__(self, *, requested_provider: str = "") -> None:
+        self._requested_provider = requested_provider.strip().lower()
+
+    def lookup(
+        self,
+        indicator: str,
+        normalized: str,
+        indicator_type: IndicatorType,
+    ) -> ThreatIntelResult:
+        tags = ["not-configured"]
+        if self._requested_provider and self._requested_provider not in {"", "not_configured", "none", "mock"}:
+            tags.append(f"adapter-unavailable:{self._requested_provider}")
+        return ThreatIntelResult(
+            indicator=indicator,
+            indicator_type=indicator_type,
+            verdict="unknown",
+            confidence=0,
+            source=self.source_name,
+            first_seen="",
+            last_seen="",
+            tags=tags,
+            raw={"queried_at": datetime.now(timezone.utc).isoformat()},
+        )
+
+
+class OfflineBlocklistThreatIntelAdapter:
+    """Offline indicator matcher backed by an operator-supplied local JSON or newline file."""
+
+    source_name = "offline-blocklist"
+
+    def __init__(self, blocklist_path: str | Path) -> None:
+        self.blocklist_path = Path(blocklist_path)
+        self._entries: set[str] = set()
+        self._data_date = ""
+        self._load()
+
+    def _load(self) -> None:
+        if not self.blocklist_path.is_file():
+            return
+        stat = self.blocklist_path.stat()
+        self._data_date = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).date().isoformat()
+        raw_text = self.blocklist_path.read_text(encoding="utf-8", errors="ignore").strip()
+        if not raw_text:
+            return
+        if self.blocklist_path.suffix.lower() == ".json":
+            payload = json.loads(raw_text)
+            items = payload if isinstance(payload, list) else payload.get("indicators", [])
+            self._entries = {str(x).strip().lower().rstrip(".") for x in items if str(x).strip()}
+        else:
+            self._entries = {
+                line.strip().lower().rstrip(".")
+                for line in raw_text.splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            }
+
+    def lookup(
+        self,
+        indicator: str,
+        normalized: str,
+        indicator_type: IndicatorType,
+    ) -> ThreatIntelResult:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        norm_key = normalized.strip().lower().rstrip(".")
+        matched = norm_key in self._entries
+        if not matched:
+            return ThreatIntelResult(
+                indicator=indicator,
+                indicator_type=indicator_type,
+                verdict="unknown",
+                confidence=0,
+                source=self.source_name,
+                first_seen="",
+                last_seen="",
+                tags=["not-listed", "offline"],
+                raw={"queried_at": now_iso, "data_date": self._data_date},
+            )
+        return ThreatIntelResult(
+            indicator=indicator,
+            indicator_type=indicator_type,
+            verdict="malicious",
+            confidence=90,
+            source=self.source_name,
+            first_seen=self._data_date,
+            last_seen=self._data_date,
+            tags=["blocklisted", "offline", indicator_type],
+            categories=["blocklist"],
+            raw={"queried_at": now_iso, "data_date": self._data_date},
+        )
+
+
+def _default_adapter() -> ThreatIntelAdapter:
+    provider_name = (settings.THREAT_INTEL_PROVIDER or "").strip().lower()
+    blocklist_path = (settings.THREAT_INTEL_BLOCKLIST_PATH or "").strip()
+    if provider_name == "offline_blocklist" and blocklist_path:
+        return OfflineBlocklistThreatIntelAdapter(blocklist_path)
+    return NotConfiguredThreatIntelAdapter(requested_provider=provider_name)
+
+
+class ThreatIntelProvider:
+    """Threat-intel enrichment boundary with SSRF defense, TTL cache, circuit breaker, and honest defaults."""
 
     def __init__(
         self,
         *,
+        adapter: Optional[ThreatIntelAdapter] = None,
         breaker: Optional[CircuitBreaker] = None,
         cache: Optional[IndicatorCache] = None,
         cache_ttl_seconds: Optional[int] = None,
     ) -> None:
+        self.adapter: ThreatIntelAdapter = adapter if adapter is not None else _default_adapter()
+        self.SOURCE_NAME = self.adapter.source_name
         self.breaker = breaker or threat_intel_breaker
         self.cache = cache or default_indicator_cache
         self.cache_ttl_seconds = (
@@ -359,49 +467,7 @@ class ThreatIntelProvider:
         normalized: str,
         indicator_type: IndicatorType,
     ) -> ThreatIntelResult:
-        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-
-        verdict_bucket = int(digest[:2], 16)
-        if verdict_bucket < 32:
-            verdict: Literal["malicious", "suspicious", "benign", "unknown"] = "malicious"
-        elif verdict_bucket < 96:
-            verdict = "suspicious"
-        elif verdict_bucket < 224:
-            verdict = "benign"
-        else:
-            verdict = "unknown"
-
-        confidence = (int(digest[2:4], 16) % 71) + 20  # 20-90
-
-        cat_count = (int(digest[4:6], 16) % 3) + 1
-        categories = [
-            self._KNOWN_CATEGORIES[(int(digest[i * 2 : i * 2 + 2], 16)) % len(self._KNOWN_CATEGORIES)]
-            for i in range(cat_count)
-        ]
-
-        first_seen = self._timestamp_from_digest(digest[6:14], base_year=2018)
-        last_seen = self._timestamp_from_digest(digest[14:22], base_year=2023)
-
-        tags = ["mock", verdict, indicator_type] + categories
-
-        return ThreatIntelResult(
-            indicator=indicator,
-            indicator_type=indicator_type,
-            verdict=verdict,
-            confidence=confidence,
-            source=self.SOURCE_NAME,
-            first_seen=first_seen,
-            last_seen=last_seen,
-            tags=sorted(set(tags)),
-            categories=sorted(set(categories)),
-            references=[
-                f"https://threat-intel.local/{indicator_type}/{digest[:12]}",
-            ],
-            raw={
-                "sha256": digest,
-                "queried_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        return self.adapter.lookup(indicator, normalized, indicator_type)
 
     @staticmethod
     def _normalize(indicator: str, indicator_type: IndicatorType) -> str:
@@ -412,21 +478,11 @@ class ThreatIntelProvider:
             return value.rstrip(".")
         return value
 
-    @staticmethod
-    def _timestamp_from_digest(hex_slice: str, base_year: int) -> str:
-        """Turn an 8-hex-char slice into a stable ISO-8601 UTC timestamp."""
-        days_offset = int(hex_slice, 16) % 3650
-        seconds_offset = (
-            int(hashlib.md5(hex_slice.encode("utf-8"), usedforsecurity=False).hexdigest()[:8], 16)
-            % 86_400
-        )
-        ts = datetime(base_year, 1, 1, tzinfo=timezone.utc).timestamp() + (
-            days_offset * 86_400 + seconds_offset
-        )
-        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
-
 
 __all__ = [
+    "NotConfiguredThreatIntelAdapter",
+    "OfflineBlocklistThreatIntelAdapter",
+    "ThreatIntelAdapter",
     "ThreatIntelProvider",
     "ThreatIntelResult",
     "is_safe_ip",

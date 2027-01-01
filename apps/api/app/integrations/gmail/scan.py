@@ -113,7 +113,7 @@ class GmailScanReport:
     history_id_before: Optional[str] = None
     history_id_after: Optional[str] = None
     third_party_ai_sent: bool = False
-    third_party_ti_provider: str = "mock"
+    third_party_ti_provider: str = "not_configured"
     items: list[GmailScanItemResult] = field(default_factory=list)
 
 
