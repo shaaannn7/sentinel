@@ -171,6 +171,7 @@ jobs:
       - name: Validate Docker Compose Configuration (dev and production overlays)
         env:
           POSTGRES_PASSWORD: ci-test-postgres-secret-value
+          POSTGRES_APP_PASSWORD: ci-test-postgres-app-secret-value
           REDIS_PASSWORD: ci-test-redis-secret-value
           ADMIN_API_KEY: ci-test-admin-api-key-value
           ANALYST_API_KEY: ci-test-analyst-api-key-value

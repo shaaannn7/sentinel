@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import http.client
 import os
 import shutil
@@ -165,10 +166,8 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
         for fh in (web_log, api_log):
-            try:
+            with suppress(OSError):
                 fh.close()
-            except Exception:
-                pass
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
