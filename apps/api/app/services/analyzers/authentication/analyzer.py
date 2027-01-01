@@ -7,6 +7,7 @@ import re
 
 from app.services.analysis.evidence import evidence
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.email_parser.domains import registrable_domain
 from app.services.email_parser.headers import get_trusted_authserv_ids, parse_authentication_results
 from app.services.email_parser.models import ParsedEmail
 from app.services.scoring.rules import make_finding
@@ -29,7 +30,7 @@ FAILURE_RULES = {
     },
 }
 _DISP_DOMAIN_RE = re.compile(
-    r"\b([a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.(?:com|net|org|io|co|gov|edu|test|biz|info))\b",
+    r"\b([a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.(?:com|net|org|io|co|gov|edu|test|biz|info|in|uk|au|jp|de|fr|ca)(?:\.[a-z]{2})?)\b",
     re.I,
 )
 _BRAND_TOKENS: dict[str, tuple[str, ...]] = {
@@ -48,8 +49,7 @@ def _domain(address: str | None) -> str | None:
 
 
 def _registrable(domain: str) -> str:
-    parts = [p for p in domain.lower().strip(".").split(".") if p]
-    return ".".join(parts[-2:]) if len(parts) >= 2 else domain.lower()
+    return registrable_domain(domain)
 
 
 def _header_values(parsed: ParsedEmail, name: str) -> list[str]:

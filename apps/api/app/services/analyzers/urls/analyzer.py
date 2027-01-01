@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from app.services.analysis.evidence import evidence
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.email_parser.domains import registrable_domain
 from app.services.email_parser.models import ParsedEmail
 from app.services.scoring.rules import make_finding
 
@@ -35,8 +36,7 @@ def normalize(raw: str) -> dict:
 
 
 def _registrable(host: str) -> str:
-    parts = [p for p in host.lower().strip(".").split(".") if p]
-    return ".".join(parts[-2:]) if len(parts) >= 2 else host.lower()
+    return registrable_domain(host)
 
 
 class _AnchorExtractor(HTMLParser):

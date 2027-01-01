@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from app.services.analysis.evidence import evidence
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.email_parser.domains import domain_parts
 from app.services.email_parser.models import ParsedEmail
 from app.services.scoring.rules import make_finding
 
@@ -29,7 +30,6 @@ _OFFICIAL_BRAND_DOMAINS: dict[str, frozenset[str]] = {
     "office": frozenset({"office.com", "office365.com"}),
     "okta": frozenset({"okta.com"}),
 }
-COMMON_MULTI_TLDS = {"co.uk", "com.au", "co.jp", "co.in", "org.uk"}
 
 # Common Cyrillic & Greek visual confusables + ASCII leet substitutions
 _CONFUSABLE_CHAR_MAP = str.maketrans({
@@ -68,30 +68,6 @@ def _to_skeleton(label: str) -> str:
             decoded = decoded[4:]
     sk = decoded.translate(_CONFUSABLE_CHAR_MAP).lower()
     return sk.replace("rn", "m").replace("vv", "w").replace("ii", "u")
-
-
-def domain_parts(hostname: str) -> dict:
-    host = hostname.lower().rstrip(".")
-    labels = host.split(".")
-    suffix = ".".join(labels[-2:]) if len(labels) >= 2 else ""
-    if suffix in COMMON_MULTI_TLDS and len(labels) >= 3:
-        registrable = ".".join(labels[-3:])
-        subdomain = ".".join(labels[:-3])
-        tld = suffix
-    else:
-        registrable = ".".join(labels[-2:]) if len(labels) >= 2 else host
-        subdomain = ".".join(labels[:-2])
-        tld = labels[-1] if labels else ""
-    return {
-        "hostname": host,
-        "registrable_domain": registrable,
-        "subdomain": subdomain,
-        "tld": tld,
-        "label_count": len(labels),
-        "length": len(host),
-        "punycode": any(x.startswith("xn--") for x in labels),
-        "non_ascii": any(ord(ch) > 127 for ch in host),
-    }
 
 
 _BRAND_COMPOUND_WORDS = (
