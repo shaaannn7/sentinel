@@ -81,6 +81,14 @@ This document describes SENTINEL's security boundaries, implemented hardening co
 | **Elevation of Privilege** | Explicit 4-role RBAC permission matrix with non-escalating assignment & owner-only tenant offboarding, non-root read-only containers (`cap_drop: ALL`, `allowPrivilegeEscalation: false`), `skops` allowlist, prompt-delimited toolless AI agents |
 | **CLI Gmail OAuth / Mailbox Abuse** | Installed-app PKCE `S256`, single-use `127.0.0.1` loopback listener with `hmac.compare_digest` state check & flood cap, OS Keyring (`0700`/`0600` file fallback + symlink refusal), strict `GET`-only allowlist over 4 `/gmail/v1/users/me/*` routes, `follow_redirects=False`, endpoint host allowlist, strict `gmail.readonly` scope validation, untrusted header truncation/defanging/Rich escaping, `flock` single-writer cursor lock |
 
+## Implemented SIH26106 Phase 1 Controls
+
+| Area | Control Implemented | Verification / Code Location |
+| --- | --- | --- |
+| **Offline Public Suffix List** | Replaced 2-label `_registrable()` / 5-suffix hardcoding with a shared stdlib helper over a bundled offline Mozilla PSL snapshot (`2026-10-07`, MPL-2.0) covering `.co.in`, `.gov.in`, `.ac.in`, `.nic.in`, `.res.in`, wildcards, and exceptions. | `apps/api/app/services/email_parser/domains.py`, `data/public_suffix_list.dat`, `app/tests/test_psl_and_spoof.py` |
+| **Auth Trust & Opt-In Live Checks** | Untrusted `Authentication-Results` and `ARC-Authentication-Results` headers are labeled `"claimed by message"` with zero scoring benefit; `ARC-Seal` `cv=fail` blocks ARC mitigation; opt-in `AUTH_LIVE_DNS_ENABLED=false` gates live `dkimpy`, `pyspf`, and `dnspython` DMARC checks stamped with `checked_at` UTC timestamps and `"UNVERIFIABLE"` for missing keys/boundary IPs/DNS timeouts. | `apps/api/app/services/email_parser/auth_verify.py`, `apps/api/app/services/analyzers/authentication/analyzer.py`, `app/tests/test_auth_verification.py` |
+| **Honest Threat-Intel Defaults** | Removed runtime SHA-256 mock verdict generation (`mock-threat-intel`); default `THREAT_INTEL_PROVIDER="not_configured"` returns `verdict="unknown"` with `confidence=0` and zero network egress, alongside an optional local `offline_blocklist` adapter (`THREAT_INTEL_BLOCKLIST_PATH`). Test fake isolated under `app/tests/fakes/fake_threat_intel.py`. | `apps/api/app/services/threat_intel.py`, `app/tests/test_threat_intel_honesty.py` |
+
 ## Residual Risks & Phase 6+ Future Surfaces
 
 - **Deployment Prerequisites:** Operators must terminate TLS at an ingress/reverse proxy, supply strong unique secrets (`JWT_SECRET`, DB/Redis passwords, `OIDC_CLIENT_SECRET`, `CREDENTIALS_MASTER_KEY`) outside source control, use Kubernetes external secrets, run `alembic upgrade head` against PostgreSQL before traffic cutover, and deploy shared S3/NFS/PVC storage across multi-replica API and worker pods when `store_raw_email=true`.
