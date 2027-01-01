@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from app.services.analysis.evidence import evidence, safe_excerpt
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.analyzers.domains.analyzer import domain_parts
 from app.services.email_parser.body import strip_html
 from app.services.email_parser.models import ParsedEmail
 from app.services.scoring.rules import make_finding
@@ -69,8 +70,7 @@ def _domain_of(addr: str | None) -> str | None:
 
 
 def _registrable(domain: str) -> str:
-    parts = [p for p in domain.lower().strip(".").split(".") if p]
-    return ".".join(parts[-2:]) if len(parts) >= 2 else domain.lower()
+    return domain_parts(domain)["registrable_domain"]
 
 _QR_CUE_RE = re.compile(r"\b(scan.{0,45}qr\s*code|qr\s*code.{0,45}(camera|smartphone|verify|mfa|2fa|login))\b", re.I)
 _QR_CONTEXT_RE = re.compile(r"\b(password|mfa|2fa|authenticator|login|verify|re-verify|token|expires)\b", re.I)
@@ -82,7 +82,15 @@ _CALLBACK_PRETEXT_RE = re.compile(
 
 
 def _is_esp_aligned_bulk(parsed: ParsedEmail) -> bool:
+    from_domain = _domain_of(parsed.from_addr)
+    from_reg = _registrable(from_domain) if from_domain else None
+    if from_reg and from_reg in _FREEMAIL_DOMAINS:
+        return False
     has_list_unsub = any(h.name.lower() == "list-unsubscribe" for h in parsed.headers)
+    has_one_click = any(
+        h.name.lower() == "list-unsubscribe-post" and "one-click" in (h.value or "").lower()
+        for h in parsed.headers
+    )
     dkim_pass = any(
         getattr(a, "trusted", False) and a.protocol.upper() == "DKIM" and a.result.upper() == "PASS"
         for a in parsed.auth_results
@@ -91,7 +99,7 @@ def _is_esp_aligned_bulk(parsed: ParsedEmail) -> bool:
         getattr(a, "trusted", False) and a.protocol.upper() == "DMARC" and a.result.upper() == "PASS"
         for a in parsed.auth_results
     )
-    return has_list_unsub and dkim_pass and dmarc_pass
+    return has_list_unsub and has_one_click and dkim_pass and dmarc_pass
 
 
 def analyze(parsed: ParsedEmail) -> AnalyzerResult:
@@ -197,20 +205,20 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
                 result.evidence.append(ev_cl)
                 result.findings.append(make_finding("CNT-CREDENTIAL-LINK", [ev_cl], "content"))
 
-        # Contextual escalation: payment / wire-transfer request from a free-mail provider
-        payment_match = _PAYMENT_PRETEXT_RE.search(text)
-        if payment_match and from_reg and from_reg in _FREEMAIL_DOMAINS:
-            ev_fp = evidence(
-                EvidenceItem(
-                    "CONTENT",
-                    "plain-text body",
-                    safe_excerpt(text[max(0, payment_match.start() - 40) : payment_match.end() + 80]),
-                    f"Payment request ({payment_match.group(0)}) sent from free-mail domain {from_reg}.",
-                    {"rule_id": "CNT-FREEMAIL-PAYMENT", "from_domain": from_reg},
-                )
+    # Contextual escalation: payment / wire-transfer request from a free-mail provider (never suppressed by esp_bulk)
+    payment_match = _PAYMENT_PRETEXT_RE.search(text)
+    if payment_match and from_reg and from_reg in _FREEMAIL_DOMAINS:
+        ev_fp = evidence(
+            EvidenceItem(
+                "CONTENT",
+                "plain-text body",
+                safe_excerpt(text[max(0, payment_match.start() - 40) : payment_match.end() + 80]),
+                f"Payment request ({payment_match.group(0)}) sent from free-mail domain {from_reg}.",
+                {"rule_id": "CNT-FREEMAIL-PAYMENT", "from_domain": from_reg},
             )
-            result.evidence.append(ev_fp)
-            result.findings.append(make_finding("CNT-FREEMAIL-PAYMENT", [ev_fp], "content"))
+        )
+        result.evidence.append(ev_fp)
+        result.findings.append(make_finding("CNT-FREEMAIL-PAYMENT", [ev_fp], "content"))
 
     result.data = {"rules_evaluated": len(RULES) + 5, "content_available": bool(text)}
     return result

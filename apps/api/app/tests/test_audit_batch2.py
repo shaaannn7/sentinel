@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.brain.memory.store import MemoryStore
-from app.brain.ml.classifier import MODEL_PATH, BrainClassifier, meta_path_for
+from app.brain.ml.classifier import MODEL_PATH, BrainClassifier, finalize_model_metadata, meta_path_for
 from app.core.auth import _authenticate_db_key, generate_api_key
 from app.core.config import settings
 from app.core.limiter import rate_limit_ip_key_func
@@ -53,24 +52,36 @@ def test_finding_7_retrain_uses_runtime_path_and_preserves_old_model_on_failure(
     clf_orig = BrainClassifier(model_path=MODEL_PATH)
     orig_sha = clf_orig._sha256
 
-    # Build a tiny valid skops model at runtime path and verify BrainClassifier prefers verified runtime model.
+    # Build a tiny valid skops model at runtime path.
     rt_model.parent.mkdir(parents=True, exist_ok=True)
     dummy = DummyClassifier(strategy="most_frequent")
     dummy.fit(np.zeros((4, 80)), np.array([0, 1, 2, 3]))
     sio.dump(dummy, rt_model)
-    rt_sha = hashlib.sha256(rt_model.read_bytes()).hexdigest()
-    meta_path_for(rt_model).write_text(json.dumps({
-        "model_sha256": rt_sha,
+    meta_dict = {
         "model_version": "runtime-test-v1",
         "n_features": 80,
         "feature_schema": "sentinel-80-v1",
-    }))
+    }
+    monkeypatch.setattr(settings, "ML_MODEL_SIGNING_KEY", "")
+    finalize_model_metadata(meta_dict, rt_model, meta_path_for(rt_model))
+    unsigned_fallback = BrainClassifier()
+    assert unsigned_fallback._sha256 == orig_sha
+    assert unsigned_fallback.last_retrain_error and "ML_MODEL_SIGNING_KEY" in unsigned_fallback.last_retrain_error
+
+    # With ML_MODEL_SIGNING_KEY set and runtime artifact signed, BrainClassifier prefers runtime model.
+    monkeypatch.setattr(settings, "ML_MODEL_SIGNING_KEY", "test-runtime-signing-key-2026")
+    signed_meta = finalize_model_metadata(dict(meta_dict), rt_model, meta_path_for(rt_model))
+    rt_sha = signed_meta["model_sha256"]
     loaded_rt = BrainClassifier()
     assert loaded_rt._sha256 == rt_sha
     assert hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest() == bundled_before
 
-    # Corrupt runtime model -> BrainClassifier falls back cleanly to bundled pinned model and records error.
+    # Corrupt runtime model -> rejected; with ML_MODEL_SIGNING_KEY set, unsigned fallback also fails closed.
     rt_model.write_bytes(b"corrupt-bytes")
+    with pytest.raises(ValueError, match="HMAC signature"):
+        BrainClassifier()
+    # With signing key unset, falls back cleanly to bundled manifest-pinned model and records refusal error.
+    monkeypatch.setattr(settings, "ML_MODEL_SIGNING_KEY", "")
     fallback = BrainClassifier()
     assert fallback._sha256 == orig_sha
     assert fallback.last_retrain_error

@@ -43,9 +43,7 @@ export function forwardToBackend(
       const prevForwarded = outgoingHeaders['x-forwarded-for'];
       const prevStr = Array.isArray(prevForwarded) ? prevForwarded.join(', ') : prevForwarded || '';
       outgoingHeaders['x-forwarded-for'] = prevStr ? `${prevStr}, ${remoteAddr}` : remoteAddr;
-      if (!outgoingHeaders['x-real-ip']) {
-        outgoingHeaders['x-real-ip'] = remoteAddr;
-      }
+      outgoingHeaders['x-real-ip'] = remoteAddr;
     }
 
     const proxyReq = client.request(

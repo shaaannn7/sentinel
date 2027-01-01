@@ -29,7 +29,7 @@ from app.services.analyzers.domains import analyze as domain_analyze
 from app.services.analyzers.ips import analyze as ip_analyze
 from app.services.analyzers.attachments import analyze as attachment_analyze
 from app.services.analyzers.content import analyze as content_analyze
-from app.services.scoring.engine import CATEGORY_CAPS, calculate
+from app.services.scoring.engine import calculate
 from app.services.timeline.builder import build
 
 logger = logging.getLogger(__name__)
@@ -118,12 +118,15 @@ def run(
     _emit_progress(progress_callback, "stage_started", "SCORING", {})
     score = calculate(all_findings, len(unique_evidence(all_evidence, namespace=investigation_id)), parsed)
     extra_warnings: list[str] = []
+    extra_errors: list[str] = []
 
     # Independently analyze attached message/rfc822 emails and retain the worst verdict/score.
     for inner_idx, inner_parsed in enumerate(getattr(parsed, "attached_emails", []) or [], start=1):
         inner_out = run(inner_parsed, investigation_id=None, db=None, _include_brain=False)
         inner_score: ScoreResult = inner_out["score"]
         label = inner_parsed.subject or inner_parsed.from_addr or f"attachment #{inner_idx}"
+        extra_warnings.extend(f"[Attached email: {label}] {w}" for w in inner_out.get("warnings", []))
+        extra_errors.extend(f"[Attached email: {label}] {e}" for e in inner_out.get("errors", []))
         for ev in inner_out["evidence"]:
             ev_meta = dict(ev.metadata or {})
             ev_meta["attached_email_index"] = inner_idx
@@ -137,27 +140,19 @@ def run(
         outer_rank = _VERDICT_RANK.get(score.verdict, 0)
         inner_rank = _VERDICT_RANK.get(inner_score.verdict, 0)
         if inner_rank > outer_rank or (inner_rank == outer_rank and inner_score.score > score.score):
-            merged_score = max(score.score, inner_score.score)
-            merged_level = (
-                "LOW" if merged_score < 25 else "MEDIUM" if merged_score < 45 else "HIGH" if merged_score < 70 else "CRITICAL"
-            )
-            merged_verdict = inner_score.verdict if inner_rank >= outer_rank else score.verdict
-            merged_breakdown = {
-                cat: min(CATEGORY_CAPS.get(cat, 15), max(score.breakdown.get(cat, 0), inner_score.breakdown.get(cat, 0)))
-                for cat in CATEGORY_CAPS
-            }
             extra_warnings.append(
                 f"Attached email '{label}' escalated verdict from {score.verdict} ({score.score:.0f}/100) "
-                f"to {merged_verdict} ({merged_score:.0f}/100)."
+                f"to {inner_score.verdict} ({inner_score.score:.0f}/100)."
             )
+            # Adopt the winning ScoreResult breakdown verbatim so sum(breakdown.values()) == risk_score.
             score = ScoreResult(
-                score=merged_score,
-                level=merged_level,
-                verdict=merged_verdict,
-                confidence=score.confidence if _VERDICT_RANK.get(score.verdict, 0) > inner_rank else inner_score.confidence,
+                score=inner_score.score,
+                level=inner_score.level,
+                verdict=inner_score.verdict,
+                confidence=inner_score.confidence,
                 completeness=max(score.completeness, inner_score.completeness),
-                breakdown=merged_breakdown,
-                score_version=score.score_version,
+                breakdown=dict(inner_score.breakdown),
+                score_version=inner_score.score_version,
             )
 
     all_evidence = unique_evidence(all_evidence, namespace=investigation_id)
@@ -186,16 +181,17 @@ def run(
     # ────────────────────────────────────────────────────────────────────────
 
     combined_warnings = [w for r in results for w in r.warnings] + extra_warnings
+    combined_errors = [e for r in results for e in r.errors] + extra_errors
     if db and investigation_id:
         _persist(db, investigation_id, all_evidence, all_findings, timeline, score, stage_records,
-                 combined_warnings + [e for r in results for e in r.errors],
+                 combined_warnings + combined_errors,
                  brain_result=brain_result, tenant_id=tenant_id)
     return {"results": results, "evidence": all_evidence, "findings": all_findings,
             "score": score, "timeline": timeline, "stage_records": stage_records,
             "brain_result": brain_result,
             "brain": brain_result.report if brain_result else {},
             "warnings": combined_warnings,
-            "errors": [e for r in results for e in r.errors]}
+            "errors": combined_errors}
 
 
 def persist_analysis_output(

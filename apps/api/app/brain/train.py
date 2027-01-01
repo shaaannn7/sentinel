@@ -91,7 +91,7 @@ def main(argv=None):
         logger.info("  Class %d (%s): %d samples", lbl, name, n)
 
     logger.info("Training stacked ensemble (RF + GB + LR → meta-LR)...")
-    meta = train(X, y, verbose=args.verbose)
+    meta = train(X, y, verbose=args.verbose, target_path=MODEL_PATH)
     meta["dataset"] = dataset_meta
     meta["training_config"] = {
         "seed": 42,

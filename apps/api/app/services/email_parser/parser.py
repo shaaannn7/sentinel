@@ -34,6 +34,7 @@ _IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:.]+(?![\w:
 _DOMAIN_RE = re.compile(r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MULTIPART_CT_RE = re.compile(rb"(?i)^content-type\s*:\s*multipart/")
+_RFC822_CT_RE = re.compile(rb"(?i)^content-type\s*:\s*message/rfc822\b")
 _BOUNDARY_PARAM_RE = re.compile(rb'(?i);\s*boundary\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s;]+))')
 
 
@@ -78,12 +79,17 @@ def _check_raw_mime_depth(raw_bytes: bytes, max_depth: int, deadline: float) -> 
     active_boundaries: list[bytes] = []
     in_headers = True
     current_ct_lines: list[bytes] = []
+    pending_rfc822 = False
 
     def _flush_ct() -> None:
+        nonlocal pending_rfc822
         if not current_ct_lines:
             return
         header = b" ".join(part.strip() for part in current_ct_lines)
         current_ct_lines.clear()
+        if _RFC822_CT_RE.match(header):
+            pending_rfc822 = True
+            return
         if not _MULTIPART_CT_RE.match(header):
             return
         match = _BOUNDARY_PARAM_RE.search(header)
@@ -103,7 +109,12 @@ def _check_raw_mime_depth(raw_bytes: bytes, max_depth: int, deadline: float) -> 
         if in_headers:
             if not line:
                 _flush_ct()
-                in_headers = False
+                if pending_rfc822:
+                    # Re-enter header mode immediately so nested message/rfc822 headers are scanned.
+                    pending_rfc822 = False
+                    in_headers = True
+                else:
+                    in_headers = False
                 continue
             if line[:1] in (b" ", b"\t"):
                 if current_ct_lines:
@@ -123,6 +134,7 @@ def _check_raw_mime_depth(raw_bytes: bytes, max_depth: int, deadline: float) -> 
                     break
                 if stripped == b"--" + bnd:
                     del active_boundaries[idx + 1 :]
+                    pending_rfc822 = False
                     in_headers = True
                     break
     _flush_ct()
@@ -157,11 +169,12 @@ def _extract_attached_emails(
     effective_depth: int,
     nested_depth: int,
     deadline: float,
+    remaining_budget: list[int],
     max_attached: int = 5,
     max_nested_depth: int = 3,
 ) -> list[ParsedEmail]:
-    """Iteratively locate direct message/rfc822 parts and parse them independently within bounds."""
-    if nested_depth >= max_nested_depth:
+    """Iteratively locate direct message/rfc822 parts and parse them within a shared deadline and global budget."""
+    if nested_depth >= max_nested_depth or remaining_budget[0] <= 0:
         return []
     attached: list[ParsedEmail] = []
     stack: list[Message] = []
@@ -169,7 +182,7 @@ def _extract_attached_emails(
         payload = msg.get_payload()
         if isinstance(payload, list):
             stack.extend(reversed([child for child in payload if isinstance(child, Message)]))
-    while stack and len(attached) < max_attached:
+    while stack and len(attached) < max_attached and remaining_budget[0] > 0:
         _check_deadline(deadline)
         part = stack.pop()
         if part.get_content_type().lower() == "message/rfc822":
@@ -185,11 +198,14 @@ def _extract_attached_emails(
             elif isinstance(inner_payload, str):
                 inner_bytes = inner_payload.encode("utf-8", errors="replace")
             if inner_bytes:
+                remaining_budget[0] -= 1
                 attached.append(
                     parse_email(
                         inner_bytes,
                         max_mime_depth=max(1, effective_depth - 1),
                         _nested_depth=nested_depth + 1,
+                        _deadline=deadline,
+                        _remaining_budget=remaining_budget,
                     )
                 )
             continue
@@ -205,6 +221,8 @@ def parse_email(
     max_mime_depth: int | None = None,
     *,
     _nested_depth: int = 0,
+    _deadline: float | None = None,
+    _remaining_budget: list[int] | None = None,
 ) -> ParsedEmail:
     """Perform deterministic parsing of an .eml payload.
 
@@ -215,10 +233,15 @@ def parse_email(
     if len(raw_bytes) > max_upload:
         raise ValueError(f"Email size ({len(raw_bytes)} bytes) exceeds limit of {max_upload} bytes")
 
-    timeout = float(settings.MAX_PARSE_SECONDS)
-    if timeout <= 0:
-        raise ValueError("Email parsing exceeded configured parse time limit (timeout)")
-    deadline = time.monotonic() + timeout
+    if _deadline is not None:
+        deadline = _deadline
+    else:
+        timeout = float(settings.MAX_PARSE_SECONDS)
+        if timeout <= 0:
+            raise ValueError("Email parsing exceeded configured parse time limit (timeout)")
+        deadline = time.monotonic() + timeout
+    _check_deadline(deadline)
+    budget = _remaining_budget if _remaining_budget is not None else [10]
 
     effective_depth = settings.MAX_MIME_DEPTH if max_mime_depth is None else max_mime_depth
     _check_raw_mime_depth(raw_bytes, max_depth=effective_depth, deadline=deadline)
@@ -328,12 +351,13 @@ def parse_email(
         if hdr.name.lower() == "authentication-results" and hdr.value:
             auth_results.extend(parse_authentication_results(hdr.value))
 
-    # 5b. Parse attached message/rfc822 emails independently (bounded count & nesting depth)
+    # 5b. Parse attached message/rfc822 emails independently (shared deadline & global budget)
     attached_emails = _extract_attached_emails(
         msg,
         effective_depth=effective_depth,
         nested_depth=_nested_depth,
         deadline=deadline,
+        remaining_budget=budget,
     )
 
     # 6. Build final result

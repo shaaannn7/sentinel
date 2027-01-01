@@ -94,6 +94,13 @@ def domain_parts(hostname: str) -> dict:
     }
 
 
+_BRAND_COMPOUND_WORDS = (
+    "login", "signin", "verify", "secure", "auth", "account", "support", "update",
+    "billing", "wallet", "portal", "reset", "alert", "help", "pay", "bank",
+    "security", "service", "mail", "pass", "confirm", "invoice", "check", "online",
+)
+
+
 def _match_protected_brand(host: str, protected: set[str]) -> tuple[str | None, float, bool]:
     """Compare host against protected brands, requiring a concrete deception trick."""
     parts = domain_parts(host)
@@ -113,29 +120,44 @@ def _match_protected_brand(host: str, protected: set[str]) -> tuple[str | None, 
             continue
 
         # Trick 1: Non-ASCII / Unicode confusable or IDN punycode label resembling brand
+        trick1_matched = False
         if has_non_ascii_or_idn:
             for cand in (norm_stem, first_token, _to_skeleton(norm_stem), _to_skeleton(first_token)):
                 if not cand:
                     continue
                 score = SequenceMatcher(None, cand, known_label).ratio()
-                if abs(len(cand) - len(known_label)) <= 2 and score >= 0.78 and score > best_score:
-                    best_target, best_score = known, score
-            continue
+                if abs(len(cand) - len(known_label)) <= 2 and score >= 0.78:
+                    trick1_matched = True
+                    if score > best_score:
+                        best_target, best_score = known, score
+            if trick1_matched:
+                continue
 
         # Trick 2: Exact visual/leet substitution (0->o, 1->l, rn->m, vv->w, ii->u)
         matched_trick_score = 0.0
         for tok in (norm_stem, first_token, *tokens):
-            if not tok or tok == known_label:
+            if not tok:
                 continue
             skel = _to_skeleton(tok)
+            # Trick 3 (hyphenated): Brand stem embedded as a token in a compound label (e.g. paypal-verify, secure-paypal)
+            if len(tokens) > 1 and (tok == known_label or skel == known_label):
+                matched_trick_score = max(matched_trick_score, 0.92)
+                continue
+            if tok == known_label:
+                continue
             if skel == known_label:
                 matched_trick_score = 1.0
                 break
-            # Trick 3: Brand stem embedded inside a longer compound/hyphenated label (e.g. paypal-verify)
-            if len(tok) > len(known_label) and (known_label in tok or known_label in skel):
-                matched_trick_score = max(matched_trick_score, 0.92)
-                continue
-            # Trick 4: Exact adjacent transposition (same multiset of chars, e.g. aplep)
+            # Trick 3 (unhyphenated): Brand stem paired with auth/lure word (e.g. paypalverify)
+            if len(tok) > len(known_label):
+                for candidate_tok in (tok, skel):
+                    if candidate_tok.startswith(known_label) and candidate_tok[len(known_label):] in _BRAND_COMPOUND_WORDS:
+                        matched_trick_score = max(matched_trick_score, 0.92)
+                        break
+                    if candidate_tok.endswith(known_label) and candidate_tok[:-len(known_label)] in _BRAND_COMPOUND_WORDS:
+                        matched_trick_score = max(matched_trick_score, 0.92)
+                        break
+            # Trick 4: Anagram / character transposition (same multiset of chars, e.g. aplep)
             if len(tok) == len(known_label) and sorted(tok) == sorted(known_label) and tok != known_label:
                 matched_trick_score = max(matched_trick_score, 0.85)
                 continue

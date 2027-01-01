@@ -195,12 +195,44 @@ def detect_html_smuggling_cues(raw_html: str) -> list[str]:
     return [name for name, pat in _HTML_SMUGGLING_PATTERNS if pat.search(sample)]
 
 
-_HTML_CREDENTIAL_FORM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("password_input", re.compile(r"""(?i)<input\b[^>]*\btype\s*=\s*["']?password\b""")),
-    ("external_form_action", re.compile(r"""(?i)<form\b[^>]*\baction\s*=\s*["']?(?:https?://|//|data:)""")),
-    ("inline_script", re.compile(r"(?i)<script\b")),
-    ("inline_event_handler", re.compile(r"""(?i)\bon(?:load|error|submit|click|focus|mouseover)\s*=""")),
-    ("svg_foreign_object", re.compile(r"(?i)<foreignobject\b")),
+_EVENT_HANDLER_ATTRS = frozenset({"onload", "onerror", "onsubmit", "onclick", "onfocus", "onmouseover"})
+_EXTERNAL_ACTION_PREFIXES = ("http://", "https://", "//", "data:")
+
+
+class _CredentialFormParser(HTMLParser):
+    """Linear-time HTML/SVG parser detecting credential-form and active-script cues without regex backtracking."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.cues: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if tag_l == "script":
+            self.cues.add("inline_script")
+        elif tag_l == "foreignobject":
+            self.cues.add("svg_foreign_object")
+
+        for name, value in attrs:
+            attr_l = name.lower()
+            val_l = (value or "").strip().lower()
+            if attr_l in _EVENT_HANDLER_ATTRS:
+                self.cues.add("inline_event_handler")
+            elif tag_l == "input" and attr_l == "type" and val_l == "password":
+                self.cues.add("password_input")
+            elif tag_l == "form" and attr_l == "action" and val_l.startswith(_EXTERNAL_ACTION_PREFIXES):
+                self.cues.add("external_form_action")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+
+
+_CREDENTIAL_CUE_ORDER = (
+    "password_input",
+    "external_form_action",
+    "inline_script",
+    "inline_event_handler",
+    "svg_foreign_object",
 )
 
 
@@ -209,4 +241,10 @@ def detect_html_credential_form_cues(raw_html: str) -> list[str]:
     if not raw_html:
         return []
     sample = raw_html[:524288]
-    return [name for name, pat in _HTML_CREDENTIAL_FORM_PATTERNS if pat.search(sample)]
+    parser = _CredentialFormParser()
+    try:
+        parser.feed(sample)
+        parser.close()
+    except Exception:
+        return []
+    return [cue for cue in _CREDENTIAL_CUE_ORDER if cue in parser.cues]

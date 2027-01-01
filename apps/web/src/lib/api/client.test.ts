@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError, normalizeInvestigationDetail, parseApiError } from './client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  api,
+  ApiError,
+  normalizeInvestigationDetail,
+  parseApiError,
+  subscribeSessionExpired,
+} from './client';
 import { defangTextUrls, defangUrl } from '../utils/security';
 
 describe('API Error Parsing & Security Utilities', () => {
@@ -67,5 +73,34 @@ describe('API Error Parsing & Security Utilities', () => {
     expect(detail.scoreBreakdown.domain).toBe(40);
     expect(detail.findings[0].rule_id).toBe('DOM-LOOKALIKE');
     expect(detail.verdict).toBe('malicious');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not refresh, retry, or log out on 401 with X-Auth-Scope: upstream-connector', async () => {
+    const expiredSpy = vi.fn();
+    const unsub = subscribeSessionExpired(expiredSpy);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'IMAP auth failed', code: 'UNAUTHORIZED', request_id: 'r1' }), {
+        status: 401,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Auth-Scope': 'upstream-connector',
+        },
+      }),
+    );
+
+    try {
+      await expect(api.connectors.sync('conn-1')).rejects.toMatchObject({
+        status: 401,
+        message: 'IMAP auth failed',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(expiredSpy).not.toHaveBeenCalled();
+    } finally {
+      unsub();
+    }
   });
 });

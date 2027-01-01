@@ -249,9 +249,14 @@ async function performFetch(
       headers: mergedHeaders,
     });
 
+    const isUpstreamAuthFailure =
+      response.status === 401 &&
+      response.headers.get('X-Auth-Scope') === 'upstream-connector';
+
     if (
       response.status === 401 &&
       allowRetry &&
+      !isUpstreamAuthFailure &&
       !endpoint.startsWith('/api/v1/auth/login') &&
       !endpoint.startsWith('/api/v1/auth/refresh')
     ) {
@@ -264,6 +269,7 @@ async function performFetch(
     if (!response.ok) {
       if (
         response.status === 401 &&
+        !isUpstreamAuthFailure &&
         !endpoint.startsWith('/api/v1/auth/login') &&
         !endpoint.startsWith('/api/v1/auth/refresh') &&
         !endpoint.startsWith('/api/v1/auth/me')

@@ -7,7 +7,7 @@ import re
 
 from app.services.analysis.evidence import evidence
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
-from app.services.email_parser.headers import extract_authserv_id, get_trusted_authserv_ids
+from app.services.email_parser.headers import get_trusted_authserv_ids, parse_authentication_results
 from app.services.email_parser.models import ParsedEmail
 from app.services.scoring.rules import make_finding
 
@@ -61,7 +61,6 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
     result = AnalyzerResult(stage="AUTHENTICATION_ANALYSIS")
     observed: dict[str, dict] = {protocol: {"result": "NOT_OBSERVED"} for protocol in ("SPF", "DKIM", "DMARC")}
     trusted_evidence_by_proto: dict[str, EvidenceItem] = {}
-    unverified_protocols: set[str] = set()
     for auth in parsed.auth_results:
         protocol = auth.protocol.upper()
         state = auth.result.upper()
@@ -87,7 +86,6 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
                 observed[protocol] = {"result": state, **details}
                 trusted_evidence_by_proto[protocol] = ev
         else:
-            unverified_protocols.add(protocol)
             ev = evidence(
                 EvidenceItem(
                     "AUTHENTICATION",
@@ -119,12 +117,17 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
     trusted_authserv_ids = get_trusted_authserv_ids()
     arc_passed = False
     for arc_raw in _header_values(parsed, "ARC-Authentication-Results"):
-        arc_host = extract_authserv_id(arc_raw, skip_arc_index=True)
-        if arc_host and arc_host in trusted_authserv_ids:
-            low = arc_raw.lower()
-            if "dmarc=pass" in low or "dkim=pass" in low:
-                arc_passed = True
-                break
+        arc_results = parse_authentication_results(
+            arc_raw,
+            trusted_authserv_ids=trusted_authserv_ids,
+            skip_arc_index=True,
+        )
+        if any(
+            item.trusted and item.protocol in {"DMARC", "DKIM"} and item.result == "pass"
+            for item in arc_results
+        ):
+            arc_passed = True
+            break
     has_forward_hdr = bool(_header_values(parsed, "Resent-From") or _header_values(parsed, "X-Forwarded-For"))
     has_list_unsubscribe = bool(_header_values(parsed, "List-Unsubscribe"))
 

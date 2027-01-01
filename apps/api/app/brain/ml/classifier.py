@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -65,11 +66,16 @@ def runtime_model_path() -> Path:
     return Path(settings.UPLOAD_DIR) / "brain" / RUNTIME_MODEL_FILENAME
 
 
+_RETRAIN_LOCK = threading.Lock()
+
+
 def meta_path_for(model_path: Path) -> Path:
     """Return metadata sidecar path paired with a bundled or runtime model artifact."""
+    if model_path.name == BUNDLED_MODEL_FILENAME:
+        return model_path.with_name("model_meta.json")
     if model_path.name == RUNTIME_MODEL_FILENAME:
         return model_path.with_name(RUNTIME_META_FILENAME)
-    return model_path.with_name("model_meta.json")
+    return model_path.with_name(f"{model_path.stem}_meta.json")
 
 LABEL_NAMES = {0: "BENIGN", 1: "SUSPICIOUS", 2: "PHISHING", 3: "MALICIOUS"}
 MODEL_VERSION = "sentinel-brain-ml-v2"
@@ -340,13 +346,21 @@ class BrainClassifier:
 
         rt_path = runtime_model_path()
         if not settings.ML_MODEL_SHA256.strip() and rt_path.exists() and meta_path_for(rt_path).exists():
-            try:
-                self._path = rt_path
-                self._load()
-                return
-            except Exception as exc:
-                logger.error("brain.ml: runtime model %s rejected (%s); falling back to bundled pinned model", rt_path, exc)
-                self._last_retrain_error = str(exc)
+            if not settings.ML_MODEL_SIGNING_KEY.strip():
+                msg = (
+                    f"Refusing unsigned runtime model artifact {rt_path}; configure ML_MODEL_SIGNING_KEY "
+                    "to load writable runtime models"
+                )
+                logger.warning("brain.ml: %s — falling back to bundled pinned model", msg)
+                self._last_retrain_error = msg
+            else:
+                try:
+                    self._path = rt_path
+                    self._load()
+                    return
+                except Exception as exc:
+                    logger.error("brain.ml: runtime model %s rejected (%s); falling back to bundled pinned model", rt_path, exc)
+                    self._last_retrain_error = str(exc)
 
         self._path = MODEL_PATH
         self._load()
@@ -520,22 +534,28 @@ class BrainClassifier:
         from app.brain.training.data_generator import generate_dataset
 
         rt_path = runtime_model_path()
-        try:
-            X, y = generate_dataset(n_per_class=n_per_class)
-            result = train(X, y, verbose=True, target_path=rt_path)
-            candidate = BrainClassifier(model_path=rt_path, _skip_bundled_pin=True)
-        except Exception as exc:
-            self._last_retrain_error = str(exc)
-            logger.error("brain.ml.retrain failed; keeping previous active model (%s): %s", self._sha256[:12], exc)
-            raise
+        with _RETRAIN_LOCK:
+            try:
+                if not settings.ML_MODEL_SIGNING_KEY.strip():
+                    logger.warning(
+                        "brain.ml.retrain: ML_MODEL_SIGNING_KEY is unset; runtime model %s will not auto-load after restart",
+                        rt_path,
+                    )
+                X, y = generate_dataset(n_per_class=n_per_class)
+                result = train(X, y, verbose=True, target_path=rt_path)
+                candidate = BrainClassifier(model_path=rt_path, _skip_bundled_pin=True)
+            except Exception as exc:
+                self._last_retrain_error = str(exc)
+                logger.error("brain.ml.retrain failed; keeping previous active model (%s): %s", self._sha256[:12], exc)
+                raise
 
-        self._path = candidate._path
-        self._meta_path_override = None
-        self._skip_bundled_pin = True
-        self._pipe = candidate._pipe
-        self._meta = result
-        self._sha256 = candidate._sha256
-        self._version = candidate._version
-        self._last_retrain_error = None
-        BrainClassifier._instance = self
-        return result
+            self._path = candidate._path
+            self._meta_path_override = None
+            self._skip_bundled_pin = True
+            self._pipe = candidate._pipe
+            self._meta = result
+            self._sha256 = candidate._sha256
+            self._version = candidate._version
+            self._last_retrain_error = None
+            BrainClassifier._instance = self
+            return result
