@@ -36,7 +36,10 @@ def test_benign_email_is_low_and_findings_are_evidence_backed():
     assert all(f.evidence for f in result["findings"])
 
 
-def test_phishing_like_signals_combine_conservatively():
+def test_phishing_like_signals_combine_conservatively(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx")
     parsed = parse_email(make_email(
         "URGENT: verify your password immediately. Your account will be suspended within 24 hours. "
         "Visit https://paypa1-example.test/login",

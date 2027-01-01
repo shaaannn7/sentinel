@@ -68,6 +68,7 @@ class EnsembleEngine:
         parsed: ParsedEmail,
         rule_score: ScoreResult,
         investigation_id: Optional[str] = None,
+        tenant_id: str = "default",
     ) -> Dict[str, Any]:
         """
         Run the full ensemble and return an enriched verdict dict.
@@ -92,7 +93,7 @@ class EnsembleEngine:
         rule_threat_prob = self._rule_threat_prob(rule_score)
 
         # ── 3. Memory signal ─────────────────────────────────────────────
-        memory_boost = self._memory_signal(parsed, investigation_id)
+        memory_boost = self._memory_signal(parsed, investigation_id, tenant_id=tenant_id)
 
         # ── 4. Weighted fusion ───────────────────────────────────────────
         fused = (
@@ -187,14 +188,15 @@ class EnsembleEngine:
         self,
         parsed: ParsedEmail,
         investigation_id: Optional[str],
+        tenant_id: str = "default",
     ) -> float:
         """
         Return a small recall boost (0.0–1.0) if we've seen this sender
-        or similar URL patterns classified as malicious before.
+        or similar URL patterns confirmed as malicious before in the same tenant.
         """
         try:
             from app.brain.memory.store import MemoryStore
-            mem = MemoryStore.get()
+            mem = MemoryStore.get(tenant_id=tenant_id)
             return mem.threat_boost(parsed)
         except Exception:
             return 0.0

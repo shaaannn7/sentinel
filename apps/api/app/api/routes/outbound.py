@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 from typing import Literal
 import uuid
 
@@ -54,6 +55,7 @@ from app.services.outbound.siem import (
     safe_export_filename,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["outbound"])
 
 
@@ -578,6 +580,34 @@ def record_investigation_feedback(
     )
     db.commit()
     db.refresh(feedback_row)
+
+    # Wire analyst feedback into tenant-scoped threat memory (best-effort; never fail feedback persistence).
+    try:
+        from app.brain.orchestrator import Brain
+
+        if payload.label == "false_positive":
+            Brain.confirm_safe(inv.id, tenant_id=user.tenant_id)
+        elif payload.label in {"correct", "false_negative"} and (
+            payload.label == "false_negative"
+            or verdict_val in {"suspicious", "phishing", "malicious"}
+        ):
+            artifact = inv.artifacts[0] if getattr(inv, "artifacts", None) else None
+            stored_path = getattr(artifact, "file_path", None) if artifact is not None else None
+            if stored_path:
+                import os
+                from pathlib import Path
+                from app.core.config import settings
+                from app.services.email_parser.parser import parse_email
+
+                upload_root = Path(settings.UPLOAD_DIR).resolve()
+                p = Path(stored_path).resolve()
+                if os.path.commonpath((str(p), str(upload_root))) == str(upload_root) and p.is_file():
+                    parsed = parse_email(p.read_bytes())
+                    confirmed_verdict = verdict_val.upper() if verdict_val in {"suspicious", "phishing", "malicious"} else "PHISHING"
+                    Brain.confirm_threat(inv.id, parsed, verdict=confirmed_verdict, tenant_id=user.tenant_id)
+    except Exception as exc:
+        logger.warning("feedback_memory_sync_skipped investigation_id=%s err=%s", inv.id, type(exc).__name__)
+
     return feedback_row
 
 

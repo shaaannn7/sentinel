@@ -115,6 +115,7 @@ def test_analyst_feedback_loop_and_auto_outbound_dispatch(tmp_path: Path, monkey
     """Verify ground-truth analyst feedback persistence, provenance, RBAC/isolation, and post-upload auto-dispatch."""
     engine, Session = _make_test_db()
     _configure_env(monkeypatch, tmp_path, engine)
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.alpha.test")
 
     def _override_db():
         db = Session()

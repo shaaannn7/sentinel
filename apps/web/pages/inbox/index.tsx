@@ -1,43 +1,65 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import Head from 'next/head';
+import Link from 'next/link';
 import {
-  Inbox,
-  ShieldCheck,
-  AlertTriangle,
-  Flame,
   AlertOctagon,
-  MailWarning,
-  Search,
-  SlidersHorizontal,
-  RefreshCw,
-  Mail,
-  CheckCircle,
-  Filter,
-  X,
+  AlertTriangle,
   FileCheck,
-  Terminal,
-  Activity,
-  Shield,
-  Layers,
+  FileUp,
+  Flame,
+  Inbox,
+  Mail,
+  MailWarning,
+  Plug,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import AppShell from '../../src/components/AppShell';
-import { useInvestigations } from '../../src/lib/hooks/useInvestigation';
-import { getInboxDataset } from '../../src/lib/inbox/service';
-import { ThreatCategory, InboxEmail, InboxFilterState } from '../../src/lib/inbox/types';
-import EmailRow from '../../src/components/inbox/EmailRow';
+import ErrorState from '../../src/components/ErrorState';
 import EmailReadingPane from '../../src/components/inbox/EmailReadingPane';
-import ThreatBadge from '../../src/components/inbox/ThreatBadge';
+import EmailRow from '../../src/components/inbox/EmailRow';
+import { Banner } from '../../src/components/ui/Banner';
+import { Card } from '../../src/components/ui/Card';
+import { Chip } from '../../src/components/ui/Chip';
+import { Page } from '../../src/components/ui/Page';
+import { Skeleton } from '../../src/components/ui/Skeleton';
+import { cn } from '../../src/components/ui/cn';
+import { ApiError } from '../../src/lib/api/client';
+import { useAuth } from '../../src/lib/auth/AuthContext';
+import { useConnectorsHealth, useInvestigations } from '../../src/lib/hooks/useInvestigation';
+import { getInboxDataset } from '../../src/lib/inbox/service';
+import type { InboxEmail, InboxFilterState, ThreatCategory } from '../../src/lib/inbox/types';
 
 export default function SmartInboxPage() {
-  const { data, isLoading, error, refetch, isRefetching } = useInvestigations({ pageSize: 50 });
+  const { hasPermission } = useAuth();
+  const canReadConnectors = hasPermission('connectors:read');
+  const canManageConnectors = hasPermission('connectors:manage');
+  const canCreate = hasPermission('investigations:create');
 
-  // Normalized dataset from live investigations
-  const { emails: rawEmails, categoryCounts } = useMemo(() => {
-    return getInboxDataset(data?.investigations);
-  }, [data?.investigations]);
+  const { data, isLoading, error, refetch, isRefetching } = useInvestigations(
+    { pageSize: 50, sortBy: 'created_at', sortOrder: 'desc' },
+    { refetchInterval: 30_000, refetchOnWindowFocus: true },
+  );
+  const connectorsQuery = useConnectorsHealth(canReadConnectors, 60_000);
+
+  const { emails: rawEmails, categoryCounts } = useMemo(
+    () => getInboxDataset(data?.investigations),
+    [data?.investigations],
+  );
 
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const [starOverrides, setStarOverrides] = useState<Record<string, boolean>>({});
+  const [filterState, setFilterState] = useState<InboxFilterState>({
+    category: 'All',
+    searchQuery: '',
+    sortBy: 'date-desc',
+    unreadOnly: false,
+    hasAttachmentOnly: false,
+  });
+  const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
 
   const emails = useMemo<InboxEmail[]>(
     () =>
@@ -49,78 +71,46 @@ export default function SmartInboxPage() {
     [rawEmails, readIds, starOverrides],
   );
 
-  // Filter & Search State
-  const [filterState, setFilterState] = useState<InboxFilterState>({
-    category: 'All',
-    searchQuery: '',
-    sortBy: 'date-desc',
-    unreadOnly: false,
-    hasAttachmentOnly: false,
-  });
-
-  // Selected Email
-  const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
-  const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
-
-  // Filtered and sorted emails
   const filteredEmails = useMemo(() => {
-    return emails.filter((item) => {
-      // Category filter
-      if (filterState.category !== 'All' && item.displayCategory !== filterState.category) {
-        return false;
-      }
-      // Unread only filter
-      if (filterState.unreadOnly && item.isRead) {
-        return false;
-      }
-      // Attachment only filter
-      if (filterState.hasAttachmentOnly && !item.hasAttachments) {
-        return false;
-      }
-      // Search filter
-      if (filterState.searchQuery.trim()) {
-        const q = filterState.searchQuery.toLowerCase();
-        const matches =
-          item.subject.toLowerCase().includes(q) ||
-          item.senderName.toLowerCase().includes(q) ||
-          item.senderAddress.toLowerCase().includes(q) ||
-          item.bodyText.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    }).sort((a, b) => {
-      if (filterState.sortBy === 'date-desc') {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      }
-      if (filterState.sortBy === 'date-asc') {
-        return new Date(a.date).getTime() - new Date(b.date).getTime();
-      }
-      if (filterState.sortBy === 'risk-desc') {
-        return b.riskScore - a.riskScore;
-      }
-      if (filterState.sortBy === 'risk-asc') {
-        return a.riskScore - b.riskScore;
-      }
-      return 0;
-    });
+    return emails
+      .filter((item) => {
+        if (filterState.category !== 'All' && item.displayCategory !== filterState.category) return false;
+        if (filterState.unreadOnly && item.isRead) return false;
+        if (filterState.hasAttachmentOnly && !item.hasAttachments) return false;
+        if (filterState.searchQuery.trim()) {
+          const q = filterState.searchQuery.toLowerCase();
+          const matches =
+            item.subject.toLowerCase().includes(q) ||
+            item.senderName.toLowerCase().includes(q) ||
+            item.senderAddress.toLowerCase().includes(q) ||
+            item.bodyText.toLowerCase().includes(q);
+          if (!matches) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (filterState.sortBy === 'date-desc') return new Date(b.date).getTime() - new Date(a.date).getTime();
+        if (filterState.sortBy === 'date-asc') return new Date(a.date).getTime() - new Date(b.date).getTime();
+        if (filterState.sortBy === 'risk-desc') return b.riskScore - a.riskScore;
+        if (filterState.sortBy === 'risk-asc') return a.riskScore - b.riskScore;
+        return 0;
+      });
   }, [emails, filterState]);
 
   const effectiveSelectedId = useMemo(() => {
     if (filteredEmails.length === 0) return null;
-    if (selectedEmailId && filteredEmails.some((e) => e.id === selectedEmailId)) {
-      return selectedEmailId;
-    }
+    if (selectedEmailId && filteredEmails.some((e) => e.id === selectedEmailId)) return selectedEmailId;
     return filteredEmails[0].id;
   }, [filteredEmails, selectedEmailId]);
 
-  const selectedEmail = useMemo(() => {
-    return emails.find((e) => e.id === effectiveSelectedId) || null;
-  }, [emails, effectiveSelectedId]);
+  const selectedEmail = useMemo(
+    () => emails.find((e) => e.id === effectiveSelectedId) || null,
+    [emails, effectiveSelectedId],
+  );
 
   const handleSelectEmail = (email: InboxEmail) => {
     setSelectedEmailId(email.id);
     setMobileView('detail');
-
     if (!email.isRead) {
       setReadIds((prev) => {
         const next = new Set(prev);
@@ -138,17 +128,18 @@ export default function SmartInboxPage() {
     }));
   };
 
-  const handleMarkAllRead = () => {
-    setReadIds(new Set(emails.map((e) => e.id)));
-  };
-
-  const categories: Array<{ id: ThreatCategory | 'All'; label: string; icon: any; color: string; hotkey: string }> = [
-    { id: 'All', label: 'All Messages', icon: Inbox, color: 'text-text-primary', hotkey: '1' },
-    { id: 'Malicious', label: 'Malicious', icon: Flame, color: 'text-rose-400', hotkey: '2' },
-    { id: 'Phishing', label: 'Phishing', icon: AlertOctagon, color: 'text-orange-400', hotkey: '3' },
-    { id: 'Suspicious', label: 'Suspicious', icon: AlertTriangle, color: 'text-amber-400', hotkey: '4' },
-    { id: 'Spam', label: 'Spam', icon: MailWarning, color: 'text-yellow-400', hotkey: '5' },
-    { id: 'Safe', label: 'Clean / Safe', icon: ShieldCheck, color: 'text-emerald-400', hotkey: '6' },
+  const categories: Array<{
+    id: ThreatCategory | 'All';
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    color: string;
+  }> = [
+    { id: 'All', label: 'All Messages', icon: Inbox, color: 'text-ink-primary' },
+    { id: 'Malicious', label: 'Malicious', icon: Flame, color: 'text-verdict-malicious-fg' },
+    { id: 'Phishing', label: 'Phishing', icon: AlertOctagon, color: 'text-verdict-phishing-fg' },
+    { id: 'Suspicious', label: 'Suspicious', icon: AlertTriangle, color: 'text-verdict-suspicious-fg' },
+    { id: 'Spam', label: 'Spam', icon: MailWarning, color: 'text-status-warning-fg' },
+    { id: 'Safe', label: 'Safe', icon: ShieldCheck, color: 'text-verdict-benign-fg' },
   ];
 
   const hasActiveFilters =
@@ -157,305 +148,347 @@ export default function SmartInboxPage() {
     filterState.unreadOnly ||
     filterState.hasAttachmentOnly;
 
+  const apiErr = error instanceof ApiError ? error : null;
+  const connErrMsg =
+    connectorsQuery.error instanceof Error ? connectorsQuery.error.message : 'Unable to query connectors';
+
   return (
-    <AppShell>
+    <AppShell routeLabel="Smart Inbox">
       <Head>
-        <title>Smart Inbox &amp; Threat Interceptor — SENTINEL</title>
+        <title>Smart Inbox — SENTINEL</title>
       </Head>
 
-      <div className="flex flex-col h-[calc(100vh-53px)] bg-bg-primary overflow-hidden font-sans">
-        {/* Workspace Top Header Bar */}
-        <header className="flex items-center justify-between px-4 md:px-6 py-2.5 border-b border-border-default/80 bg-bg-secondary/80 flex-shrink-0 font-mono text-xs">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-accent-cyan font-bold">STREAM // INBOX-INTERCEPTOR</span>
-              <span className="text-border-strong hidden sm:inline">•</span>
-              <span className="text-text-muted hidden sm:inline">LIVE TENANT QUEUE</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => refetch()}
-              disabled={isLoading || isRefetching}
-              className="px-2.5 py-1 rounded border border-border-default bg-bg-tertiary hover:bg-bg-hover text-text-secondary hover:text-text-primary transition-colors text-xs flex items-center gap-1.5"
-              title="Refresh queue"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Refresh</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleMarkAllRead}
-              className="px-2.5 py-1 rounded border border-border-default bg-bg-tertiary hover:bg-bg-hover text-text-secondary hover:text-text-primary transition-colors text-xs flex items-center gap-1.5"
-              title="Mark all as read"
-            >
-              <FileCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Mark Read</span>
-            </button>
-          </div>
-        </header>
-
-        {/* 3-Region Responsive Workspace */}
-        <div className="flex-1 flex overflow-hidden">
-          {/* Left Region: Category Filter Navigation Rail (Desktop) */}
-          <nav
-            aria-label="Email category filters"
-            className="hidden xl:flex flex-col w-60 border-r border-border-default/80 bg-bg-secondary/40 p-3 space-y-1 flex-shrink-0 select-none overflow-y-auto font-mono text-xs"
-          >
-            <p className="eyebrow px-3 py-1.5 text-[9px] text-text-muted">CLASSIFICATION QUEUE</p>
-            {categories.map((cat) => {
-              const Icon = cat.icon;
-              const count = categoryCounts[cat.id] ?? 0;
-              const isSelected = filterState.category === cat.id;
-
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setFilterState((prev) => ({ ...prev, category: cat.id }))}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded text-xs transition-all ${
-                    isSelected
-                      ? 'bg-accent-cyan/10 text-accent-cyan font-bold border border-accent-cyan/30'
-                      : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary border border-transparent'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${cat.color}`} />
-                    <span className="truncate">{cat.label}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                        isSelected
-                          ? 'bg-accent-cyan text-bg-primary font-bold'
-                          : 'text-text-muted bg-bg-primary border border-border-default'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                    <span className="text-[9px] text-text-muted/60 opacity-60">
-                      {cat.hotkey}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-
-            {/* Bottom Threat Proportions Widget */}
-            <div className="pt-4 mt-auto border-t border-border-default/80 px-2 space-y-2">
-              <div className="flex items-center justify-between text-[10px] text-text-muted">
-                <span>THREAT SPECTRUM</span>
-                <span className="text-accent-cyan">{emails.length} TOTAL</span>
-              </div>
-              <div className="h-1.5 w-full bg-bg-primary rounded-full overflow-hidden flex">
-                {emails.length > 0 && (
-                  <>
-                    <div
-                      className="h-full bg-rose-500"
-                      style={{ width: `${(categoryCounts.Malicious / emails.length) * 100}%` }}
-                      title={`Malicious: ${categoryCounts.Malicious}`}
-                    />
-                    <div
-                      className="h-full bg-orange-500"
-                      style={{ width: `${(categoryCounts.Phishing / emails.length) * 100}%` }}
-                      title={`Phishing: ${categoryCounts.Phishing}`}
-                    />
-                    <div
-                      className="h-full bg-amber-500"
-                      style={{ width: `${(categoryCounts.Suspicious / emails.length) * 100}%` }}
-                      title={`Suspicious: ${categoryCounts.Suspicious}`}
-                    />
-                    <div
-                      className="h-full bg-yellow-500"
-                      style={{ width: `${(categoryCounts.Spam / emails.length) * 100}%` }}
-                      title={`Spam: ${categoryCounts.Spam}`}
-                    />
-                    <div
-                      className="h-full bg-emerald-500"
-                      style={{ width: `${(categoryCounts.Safe / emails.length) * 100}%` }}
-                      title={`Safe: ${categoryCounts.Safe}`}
-                    />
-                  </>
-                )}
-              </div>
-              <div className="p-2 rounded border border-border-default/70 bg-bg-primary/60 text-[10px] text-text-muted leading-relaxed font-sans">
-                <strong className="text-text-secondary block font-mono text-[9px] uppercase">Deterministic Truth</strong>
-                Header validation, SPF/DKIM crypto, and Brain ML signals determine verdict.
-              </div>
-            </div>
-          </nav>
-
-          {/* Middle Region: Search, Filter, & Email Stream */}
-          <div
-            className={`flex flex-col w-full lg:w-[420px] xl:w-[460px] border-r border-border-default/80 bg-bg-secondary flex-shrink-0 ${
-              mobileView === 'detail' ? 'hidden lg:flex' : 'flex'
-            }`}
-          >
-            {/* Search & Filter Header */}
-            <div className="p-3 border-b border-border-default/80 bg-bg-primary/50 space-y-2.5 flex-shrink-0">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-text-muted" />
-                <input
-                  type="text"
-                  placeholder="Filter subject, sender, or keyword…"
-                  value={filterState.searchQuery}
-                  onChange={(e) =>
-                    setFilterState((prev) => ({ ...prev, searchQuery: e.target.value }))
-                  }
-                  className="w-full pl-9 pr-8 py-1.5 text-xs rounded bg-bg-secondary border border-border-default text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-cyan font-mono"
+      <Page.Frame>
+        <Page.Header
+          title="Smart Inbox"
+          description="Mailbox triage workbench grouped by verdict classification and connector intake health."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                disabled={isLoading || isRefetching}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md border border-line-control bg-surface-raised text-xs font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors"
+              >
+                <RefreshCw
+                  className={cn('w-3.5 h-3.5', (isLoading || isRefetching) && 'motion-safe:animate-spin text-accent')}
+                  aria-hidden="true"
                 />
-                {filterState.searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setFilterState((prev) => ({ ...prev, searchQuery: '' }))}
-                    className="absolute right-2.5 top-2.5 text-text-muted hover:text-text-primary"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+                <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReadIds(new Set(emails.map((e) => e.id)))}
+                disabled={emails.length === 0}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-md border border-line-control bg-surface-raised text-xs font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors disabled:opacity-50"
+              >
+                <FileCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Mark all read</span>
+              </button>
+            </div>
+          }
+        />
 
-              {/* Horizontal Category pills for tablet / mobile view */}
-              <div className="flex xl:hidden items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs font-mono">
+        {/* Role-honest Connector Health Bar */}
+        <Card>
+          <Card.Body className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+              <Plug className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+              <span className="font-medium text-ink-primary whitespace-nowrap">Connector intake:</span>
+              {!canReadConnectors ? (
+                <span className="text-ink-muted">
+                  Unavailable — requires admin permission (<code className="font-mono">connectors:read</code>)
+                </span>
+              ) : connectorsQuery.isLoading ? (
+                <Skeleton className="h-4 w-44" />
+              ) : connectorsQuery.error || !connectorsQuery.data ? (
+                <span className="text-status-warning-fg">Unavailable — {connErrMsg}</span>
+              ) : connectorsQuery.data.total === 0 ? (
+                <span className="text-ink-secondary">
+                  No mailbox connectors configured; messages originate from uploads or CLI.
+                </span>
+              ) : (
+                (() => {
+                  const active = connectorsQuery.data.items.filter((c) => c.enabled);
+                  const failing = connectorsQuery.data.items.filter((c) => (c.consecutive_failures ?? 0) > 0);
+                  return (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Chip
+                        label={`${active.length}/${connectorsQuery.data.total} active`}
+                        tone={failing.length > 0 ? 'warning' : active.length > 0 ? 'pass' : 'neutral'}
+                      />
+                      {failing.length > 0 && (
+                        <span className="text-verdict-malicious-fg">
+                          {failing.length} reporting sync failures
+                        </span>
+                      )}
+                    </span>
+                  );
+                })()
+              )}
+            </div>
+
+            {canManageConnectors && (
+              <Link href="/admin" className="text-xs font-medium text-accent hover:underline">
+                Configure mailbox source →
+              </Link>
+            )}
+          </Card.Body>
+        </Card>
+
+        <Page.Body>
+          {error ? (
+            <Card>
+              <ErrorState
+                title="Unable to load Smart Inbox"
+                message={error.message}
+                code={apiErr?.code}
+                requestId={apiErr?.requestId}
+                onRetry={() => void refetch()}
+              />
+            </Card>
+          ) : isLoading ? (
+            <Card>
+              <Card.Body className="grid lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-5 space-y-2.5">
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                </div>
+                <div className="lg:col-span-7 space-y-3">
+                  <Skeleton className="h-10 w-2/3" />
+                  <Skeleton className="h-64 w-full" />
+                </div>
+              </Card.Body>
+            </Card>
+          ) : emails.length === 0 ? (
+            <Card>
+              <Card.Body className="p-8 sm:p-10 text-center space-y-4">
+                <div className="w-11 h-11 rounded-lg bg-accent/15 border border-accent/30 text-accent flex items-center justify-center mx-auto">
+                  <Inbox className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="max-w-md mx-auto space-y-1.5">
+                  <h2 className="text-lg font-semibold text-ink-primary">Your triage inbox is empty</h2>
+                  <p className="text-sm text-ink-secondary">
+                    Connect a read-only Microsoft 365, Gmail, or IMAP mailbox source, or upload raw email files to inspect authentication headers and verdict signals here.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                  {canManageConnectors && (
+                    <Link
+                      href="/admin"
+                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md border border-line-control bg-surface-elevated text-sm font-medium text-ink-primary hover:bg-surface-raised transition-colors"
+                    >
+                      <Plug className="w-4 h-4" aria-hidden="true" />
+                      <span>Connect a mailbox source</span>
+                    </Link>
+                  )}
+                  {canCreate && (
+                    <Link
+                      href="/investigations/new"
+                      className="inline-flex items-center gap-2 min-h-[38px] px-4 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg text-sm font-semibold hover:bg-accent-fill-hover transition-colors"
+                    >
+                      <FileUp className="w-4 h-4" aria-hidden="true" />
+                      <span>Upload email</span>
+                    </Link>
+                  )}
+                </div>
+              </Card.Body>
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {/* Verdict Category Filter Bar */}
+              <nav aria-label="Inbox verdict categories" className="flex flex-wrap items-center gap-1.5">
                 {categories.map((cat) => {
-                  const isSelected = filterState.category === cat.id;
+                  const Icon = cat.icon;
                   const count = categoryCounts[cat.id] ?? 0;
+                  const isSelected = filterState.category === cat.id;
                   return (
                     <button
                       key={cat.id}
                       type="button"
                       onClick={() => setFilterState((prev) => ({ ...prev, category: cat.id }))}
-                      className={`whitespace-nowrap px-2.5 py-1 rounded text-[10px] font-medium border flex items-center gap-1.5 flex-shrink-0 ${
+                      aria-pressed={isSelected}
+                      className={cn(
+                        'inline-flex items-center gap-2 px-3 min-h-[36px] rounded-md border text-xs font-medium transition-colors',
                         isSelected
-                          ? 'bg-accent-cyan/15 text-accent-cyan border-accent-cyan/40 font-bold'
-                          : 'bg-bg-secondary text-text-secondary border-border-default hover:text-text-primary'
-                      }`}
+                          ? 'bg-accent/15 text-accent border-accent/40 font-semibold'
+                          : 'bg-surface-raised text-ink-secondary border-line-subtle hover:text-ink-primary hover:bg-surface-elevated',
+                      )}
                     >
+                      <Icon className={cn('w-3.5 h-3.5 shrink-0', cat.color)} aria-hidden="true" />
                       <span>{cat.label}</span>
-                      <span className="text-[9px] text-text-muted">({count})</span>
+                      <span className="font-mono tabular-nums text-xs text-ink-muted">({count})</span>
                     </button>
                   );
                 })}
-              </div>
+              </nav>
 
-              {/* Sorting & Quick Filter Toggles */}
-              <div className="flex items-center justify-between text-[11px] font-mono text-text-muted">
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1.5 cursor-pointer hover:text-text-secondary">
-                    <input
-                      type="checkbox"
-                      checked={filterState.unreadOnly}
-                      onChange={(e) =>
-                        setFilterState((prev) => ({ ...prev, unreadOnly: e.target.checked }))
-                      }
-                      className="rounded border-border-strong bg-bg-tertiary text-accent-cyan focus:ring-0"
-                    />
-                    <span>Unread</span>
-                  </label>
+              {/* Split List + Reading Workbench */}
+              <div className="rounded-lg border border-line-subtle bg-surface-raised overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[600px]">
+                {/* Message List Column */}
+                <div
+                  className={cn(
+                    'lg:col-span-5 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-line-subtle flex flex-col bg-surface-raised',
+                    mobileView === 'detail' ? 'hidden lg:flex' : 'flex',
+                  )}
+                >
+                  <div className="p-3 border-b border-line-subtle bg-surface-elevated space-y-2.5 shrink-0">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <label htmlFor="inbox-search" className="sr-only">
+                        Filter inbox messages
+                      </label>
+                      <input
+                        id="inbox-search"
+                        type="search"
+                        placeholder="Filter subject, sender, or keyword..."
+                        value={filterState.searchQuery}
+                        onChange={(e) =>
+                          setFilterState((prev) => ({ ...prev, searchQuery: e.target.value }))
+                        }
+                        className="w-full min-h-[36px] pl-9 pr-8 py-1.5 text-xs rounded-md bg-surface-inset border border-line-control text-ink-primary placeholder:text-ink-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                      />
+                      {filterState.searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setFilterState((prev) => ({ ...prev, searchQuery: '' }))}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink-primary"
+                          aria-label="Clear search"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
 
-                  <label className="flex items-center gap-1.5 cursor-pointer hover:text-text-secondary">
-                    <input
-                      type="checkbox"
-                      checked={filterState.hasAttachmentOnly}
-                      onChange={(e) =>
-                        setFilterState((prev) => ({ ...prev, hasAttachmentOnly: e.target.checked }))
-                      }
-                      className="rounded border-border-strong bg-bg-tertiary text-accent-cyan focus:ring-0"
-                    />
-                    <span>Has File</span>
-                  </label>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={filterState.unreadOnly}
+                            onChange={(e) =>
+                              setFilterState((prev) => ({ ...prev, unreadOnly: e.target.checked }))
+                            }
+                            className="h-3.5 w-3.5 rounded border-line-control bg-surface-inset text-accent"
+                          />
+                          <span>Unread</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={filterState.hasAttachmentOnly}
+                            onChange={(e) =>
+                              setFilterState((prev) => ({ ...prev, hasAttachmentOnly: e.target.checked }))
+                            }
+                            className="h-3.5 w-3.5 rounded border-line-control bg-surface-inset text-accent"
+                          />
+                          <span>Has file</span>
+                        </label>
+                      </div>
 
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] uppercase text-text-muted">Sort:</span>
-                  <select
-                    value={filterState.sortBy}
-                    onChange={(e) =>
-                      setFilterState((prev) => ({ ...prev, sortBy: e.target.value as any }))
-                    }
-                    className="bg-transparent text-text-secondary text-[11px] focus:outline-none cursor-pointer font-mono"
-                  >
-                    <option value="date-desc">Newest</option>
-                    <option value="date-asc">Oldest</option>
-                    <option value="risk-desc">Risk (High &rarr; Low)</option>
-                    <option value="risk-asc">Risk (Low &rarr; High)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Email Stream List Content */}
-            <div className="flex-1 overflow-y-auto divide-y divide-border-default/50" role="listbox" aria-label="Inbox emails">
-              {filteredEmails.length === 0 ? (
-                <div className="p-8 text-center text-text-muted space-y-3 font-mono">
-                  <Mail className="w-8 h-8 mx-auto text-text-muted opacity-40" />
-                  <div>
-                    <h3 className="text-xs font-semibold text-text-primary uppercase tracking-wider">No matching artifacts</h3>
-                    <p className="text-[11px] text-text-muted mt-1 font-sans">
-                      {hasActiveFilters
-                        ? 'Active category or search filters yielded 0 results.'
-                        : 'No pending security incidents in this queue.'}
-                    </p>
+                      <div className="flex items-center gap-1.5">
+                        <label htmlFor="inbox-sort" className="text-ink-muted">
+                          Sort:
+                        </label>
+                        <select
+                          id="inbox-sort"
+                          value={filterState.sortBy}
+                          onChange={(e) =>
+                            setFilterState((prev) => ({
+                              ...prev,
+                              sortBy: e.target.value as InboxFilterState['sortBy'],
+                            }))
+                          }
+                          className="rounded border border-line-control bg-surface-inset px-2 py-1 text-xs text-ink-primary"
+                        >
+                          <option value="date-desc">Newest</option>
+                          <option value="date-asc">Oldest</option>
+                          <option value="risk-desc">Risk (high to low)</option>
+                          <option value="risk-asc">Risk (low to high)</option>
+                        </select>
+                      </div>
+                    </div>
                   </div>
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFilterState({
-                          category: 'All',
-                          searchQuery: '',
-                          sortBy: 'date-desc',
-                          unreadOnly: false,
-                          hasAttachmentOnly: false,
-                        })
-                      }
-                      className="px-3 py-1.5 text-xs rounded bg-bg-tertiary hover:bg-bg-hover text-text-primary border border-border-default font-mono"
-                    >
-                      Clear Active Filters
-                    </button>
+
+                  <div className="flex-1 overflow-y-auto max-h-[640px]" role="region" aria-label="Inbox emails">
+                    {filteredEmails.length === 0 ? (
+                      <div className="p-8 text-center space-y-3">
+                        <Mail className="w-7 h-7 mx-auto text-ink-muted" aria-hidden="true" />
+                        <div className="space-y-1">
+                          <h3 className="text-sm font-semibold text-ink-primary">No matching messages</h3>
+                          <p className="text-xs text-ink-secondary">
+                            No messages match the current verdict or search filters.
+                          </p>
+                        </div>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFilterState({
+                                category: 'All',
+                                searchQuery: '',
+                                sortBy: 'date-desc',
+                                unreadOnly: false,
+                                hasAttachmentOnly: false,
+                              })
+                            }
+                            className="min-h-[34px] px-3 py-1 text-xs rounded-md bg-surface-elevated border border-line-control text-ink-primary font-medium hover:bg-surface-inset"
+                          >
+                            Clear filters
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      filteredEmails.map((email) => (
+                        <EmailRow
+                          key={email.id}
+                          email={email}
+                          isSelected={email.id === effectiveSelectedId}
+                          onSelect={handleSelectEmail}
+                          onToggleStar={handleToggleStar}
+                        />
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Reading Pane Column */}
+                <div
+                  className={cn(
+                    'lg:col-span-7 xl:col-span-8 flex flex-col min-w-0 bg-surface-raised',
+                    mobileView === 'list' ? 'hidden lg:flex' : 'flex',
+                  )}
+                >
+                  {selectedEmail ? (
+                    <EmailReadingPane email={selectedEmail} onBack={() => setMobileView('list')} />
+                  ) : (
+                    <div className="flex-1 flex items-center justify-center p-8 text-center">
+                      <div className="max-w-sm space-y-2">
+                        <Mail className="w-8 h-8 mx-auto text-ink-muted" aria-hidden="true" />
+                        <h3 className="text-sm font-semibold text-ink-primary">No message selected</h3>
+                        <p className="text-xs text-ink-secondary">
+                          Select a message from the list to inspect headers, rule signals, indicators, and the sandboxed preview.
+                        </p>
+                      </div>
+                    </div>
                   )}
                 </div>
-              ) : (
-                filteredEmails.map((email) => (
-                  <EmailRow
-                    key={email.id}
-                    email={email}
-                    isSelected={email.id === effectiveSelectedId}
-                    onSelect={handleSelectEmail}
-                    onToggleStar={handleToggleStar}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Right Region: Selected Forensic Reading Workbench */}
-          <div
-            className={`flex-1 flex flex-col bg-bg-secondary min-w-0 ${
-              mobileView === 'list' ? 'hidden lg:flex' : 'flex'
-            }`}
-          >
-            {selectedEmail ? (
-              <EmailReadingPane
-                email={selectedEmail}
-                onBack={() => setMobileView('list')}
-              />
-            ) : (
-              <div className="flex-1 flex items-center justify-center p-8 text-center text-text-muted font-mono">
-                <div className="max-w-sm space-y-2">
-                  <Mail className="w-8 h-8 mx-auto text-text-muted opacity-40" />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-text-primary">No Artifact Selected</h3>
-                  <p className="text-[11px] font-sans text-text-muted">Select an email artifact from the queue stream to inspect forensic findings, cryptographic headers, and sandbox preview.</p>
-                </div>
               </div>
-            )}
-          </div>
-        </div>
-      </div>
+
+              <Banner tone="info">
+                <span className="text-xs text-ink-secondary">
+                  Note: Smart Inbox loads full attachment, indicator, and header details on demand when you open a message.
+                </span>
+              </Banner>
+            </div>
+          )}
+        </Page.Body>
+      </Page.Frame>
     </AppShell>
   );
 }

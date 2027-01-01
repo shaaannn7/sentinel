@@ -13,8 +13,7 @@ _RE_BY_RE = re.compile(r"by\s+([^\s]+)", re.IGNORECASE)
 _RE_IP_RE = re.compile(r"\[([0-9a-fA-F\.:]+)\]")
 _RE_DATE_RE = re.compile(r";\s*(.+)$", re.IGNORECASE)
 
-# Authentication-Results parsing
-_AUTH_RESULTS_RE = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
+# Authentication-Results parsing (strictly per clause after stripping comments/quotes)
 _AUTH_DETAIL_RE = re.compile(r"\b(d|header\.d|smtp\.mailfrom|smtp\.helo|client-ip|policy|p)\s*=\s*([^\s;]+)", re.IGNORECASE)
 
 # Email address regex
@@ -66,21 +65,107 @@ def parse_received_hops(headers: list[EmailHeader]) -> list[ReceivedHop]:
     return hops
 
 
-def parse_authentication_results(auth_header: str) -> list[AuthenticationResult]:
-    """Parse Authentication-Results header value into structured results."""
+def get_trusted_authserv_ids() -> frozenset[str]:
+    """Return normalized receiving-MTA authserv-id values configured via TRUSTED_AUTHSERV_IDS."""
+    from app.core.config import settings
+
+    raw = settings.TRUSTED_AUTHSERV_IDS or ""
+    return frozenset(
+        item.strip().lower().rstrip(".")
+        for item in raw.split(",")
+        if item.strip()
+    )
+
+
+def _strip_rfc5322_comments(value: str, *, strip_quotes: bool = False) -> str:
+    """Strip nested RFC 5322 parenthesized comments (and optionally quoted strings) in linear time."""
+    out: list[str] = []
+    comment_depth = 0
+    in_quote = False
+    escaped = False
+    for ch in value:
+        if escaped:
+            if comment_depth == 0 and not (strip_quotes and in_quote):
+                out.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and (comment_depth > 0 or in_quote):
+            escaped = True
+            continue
+        if not in_quote:
+            if ch == "(":
+                comment_depth += 1
+                out.append(" ")
+                continue
+            if ch == ")" and comment_depth > 0:
+                comment_depth -= 1
+                out.append(" ")
+                continue
+        if comment_depth > 0:
+            continue
+        if ch == '"':
+            in_quote = not in_quote
+            if strip_quotes:
+                out.append(" ")
+                continue
+        if strip_quotes and in_quote:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def extract_authserv_id(auth_header: str, *, skip_arc_index: bool = False) -> Optional[str]:
+    """Extract RFC 8601 authserv-id from an Authentication-Results or ARC-Authentication-Results header."""
+    if not auth_header or ";" not in auth_header:
+        return None
+    cleaned = _strip_rfc5322_comments(auth_header)
+    segments = [seg.strip() for seg in cleaned.split(";")]
+    prefix = segments[1] if (skip_arc_index and len(segments) >= 3 and segments[0].lower().startswith("i=")) else segments[0]
+    prefix = prefix.strip()
+    if not prefix:
+        return None
+    token = prefix.split()[0].strip('"').strip("'").lower().rstrip(".")
+    return token or None
+
+
+def parse_authentication_results(
+    auth_header: str,
+    *,
+    trusted_authserv_ids: frozenset[str] | set[str] | None = None,
+    skip_arc_index: bool = False,
+) -> list[AuthenticationResult]:
+    """Parse Authentication-Results / ARC-Authentication-Results clauses strictly by authserv-id."""
     if not auth_header:
         return []
-    results = []
-    # Match common patterns: spf=pass, dkim=pass, dmarc=pass
-    details = {key.lower(): value.strip("()") for key, value in _AUTH_DETAIL_RE.findall(auth_header)}
-    for protocol, result in _AUTH_RESULTS_RE.findall(auth_header):
-        protocol_upper = protocol.upper()
-        if protocol_upper in ("SPF", "DKIM", "DMARC"):
-            results.append(AuthenticationResult(
-                protocol=protocol_upper,
-                result=result.lower(),
-                details=details.copy(),
-            ))
+    trusted_ids = (
+        get_trusted_authserv_ids()
+        if trusted_authserv_ids is None
+        else frozenset(item.strip().lower().rstrip(".") for item in trusted_authserv_ids if item.strip())
+    )
+    authserv_id = extract_authserv_id(auth_header, skip_arc_index=skip_arc_index)
+    is_trusted = bool(authserv_id and authserv_id in trusted_ids)
+
+    sanitized = _strip_rfc5322_comments(auth_header, strip_quotes=True)
+    segments = [seg.strip() for seg in sanitized.split(";")]
+    start_idx = 2 if (skip_arc_index and len(segments) >= 3 and segments[0].lower().startswith("i=")) else 1
+    clauses = segments[start_idx:] if len(segments) > start_idx else []
+    details = {key.lower(): value.strip("()") for key, value in _AUTH_DETAIL_RE.findall(";".join(clauses))}
+
+    results: list[AuthenticationResult] = []
+    for clause in clauses:
+        # Handle space-delimited shorthand like "mx.example; spf=fail dkim=fail dmarc=fail"
+        # while keeping clause parsing immune to parenthesized comments and quoted reasons.
+        for match in re.finditer(r"(?:^|\s)(spf|dkim|dmarc)\s*=\s*([a-z]+)\b", clause, re.IGNORECASE):
+            protocol_upper = match.group(1).upper()
+            result_lower = match.group(2).lower()
+            if protocol_upper in ("SPF", "DKIM", "DMARC"):
+                results.append(AuthenticationResult(
+                    protocol=protocol_upper,
+                    result=result_lower,
+                    details=details.copy(),
+                    authserv_id=authserv_id,
+                    trusted=is_trusted,
+                ))
     return results
 
 

@@ -97,6 +97,7 @@ def test_async_upload_queues_202_and_worker_completes_pipeline(monkeypatch, tmp_
     fake_redis = fakeredis.FakeRedis()
     app.dependency_overrides[get_db] = lambda: Session()
     _configure_queue_env(monkeypatch, tmp_path, engine, fake_redis)
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.example")
     set_worker_session_factory(Session)
 
     raw_a, pfx_a, hash_a = generate_api_key()
@@ -132,7 +133,7 @@ def test_async_upload_queues_202_and_worker_completes_pipeline(monkeypatch, tmp_
             assert done.status_code == 200
             res = done.json()
             assert res["status"] == "completed"
-            assert res["verdict"] == "malicious"
+            assert res["verdict"] == "phishing"
             assert res["risk_score"] > 0
             assert res["attempt_count"] == 1
             assert res["started_at"] is not None
@@ -155,6 +156,7 @@ def test_ephemeral_staging_deleted_after_worker_when_store_raw_email_false(monke
     fake_redis = fakeredis.FakeRedis()
     app.dependency_overrides[get_db] = lambda: Session()
     _configure_queue_env(monkeypatch, tmp_path, engine, fake_redis)
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.example")
     set_worker_session_factory(Session)
 
     raw_a, pfx_a, hash_a = generate_api_key()
@@ -197,6 +199,7 @@ def test_per_tenant_queue_backpressure_dlq_and_requeue(monkeypatch, tmp_path: Pa
     fake_redis = fakeredis.FakeRedis()
     app.dependency_overrides[get_db] = lambda: Session()
     _configure_queue_env(monkeypatch, tmp_path, engine, fake_redis)
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.example")
     set_worker_session_factory(Session)
     monkeypatch.setattr(settings, "WORKER_TENANT_MAX_QUEUED", 2)
     monkeypatch.setattr(settings, "MAX_MIME_DEPTH", 2)

@@ -2,6 +2,10 @@ import DOMPurify from 'dompurify';
 
 const URL_RE = /\b(https?:\/\/[^\s"'<>]+)/gi;
 
+export type ObservableKind = 'auto' | 'url' | 'domain' | 'ip' | 'email' | 'hash' | 'text';
+
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/;
+
 export function defangUrl(raw: string): string {
   const cleanScheme = raw
     .replace(/^https:\/\//i, 'hxxps://')
@@ -14,19 +18,45 @@ export function defangUrl(raw: string): string {
   return `${prefix}${host.replace(/\./g, '[.]').replace(/@/g, '[at]')}${rest}`;
 }
 
+export function defangIp(raw: string): string {
+  return raw.replace(/\./g, '[.]').replace(/:/g, '[:]');
+}
+
+export function defangDomain(raw: string): string {
+  return raw.replace(/\./g, '[.]');
+}
+
+export function defangEmail(raw: string): string {
+  return raw.replace(/@/g, '[at]').replace(/\./g, '[.]');
+}
+
+export function defangObservable(raw: string, kind: ObservableKind = 'auto'): string {
+  if (!raw) return '';
+  if (kind === 'url') return defangUrl(raw);
+  if (kind === 'ip') return defangIp(raw);
+  if (kind === 'domain') return defangDomain(raw);
+  if (kind === 'email') return defangEmail(raw);
+  if (kind === 'hash') return raw;
+  if (kind === 'text') return defangTextUrls(raw);
+
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return defangUrl(trimmed);
+  if (trimmed.includes('@')) return defangEmail(trimmed);
+  if (IPV4_RE.test(trimmed) || (trimmed.includes(':') && /^[0-9a-fA-F:[\]]+$/.test(trimmed))) {
+    return defangIp(trimmed);
+  }
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(trimmed)) return defangDomain(trimmed);
+  return defangTextUrls(raw);
+}
+
 export function defangTextUrls(text: string): string {
   return text.replace(URL_RE, (match) => defangUrl(match));
 }
 
-export function sanitizeAndDefangHtml(rawHtml: string): string {
-  if (!rawHtml) return '';
+let domPurifyHookRegistered = false;
 
-  if (typeof window === 'undefined') {
-    return rawHtml
-      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-      .replace(/on\w+="[^"]*"/gi, '');
-  }
-
+function ensureDomPurifyHook(): void {
+  if (domPurifyHookRegistered || typeof window === 'undefined') return;
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.tagName === 'A') {
       const origHref = node.getAttribute('href') || '';
@@ -46,8 +76,21 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
       }
     }
   });
+  domPurifyHookRegistered = true;
+}
 
-  const clean = DOMPurify.sanitize(rawHtml, {
+export function sanitizeAndDefangHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+
+  if (typeof window === 'undefined') {
+    return rawHtml
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/on\w+="[^"]*"/gi, '');
+  }
+
+  ensureDomPurifyHook();
+
+  return DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS: [
       'a',
       'b',
@@ -113,21 +156,40 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
     ],
     RETURN_TRUSTED_TYPE: false,
   });
-
-  DOMPurify.removeAllHooks();
-  return clean;
 }
 
-export function buildSandboxedEmailSrcDoc(sanitizedHtml: string): string {
+export function buildSandboxedEmailSrcDoc(
+  sanitizedHtml: string,
+  theme: 'dark' | 'light' = 'dark',
+): string {
+  const palette =
+    theme === 'light'
+      ? {
+          text: '#0f172a',
+          bg: '#f8fafc',
+          link: '#9a3412',
+          quoteBorder: '#cbd5e1',
+          quoteText: '#475569',
+          tableBorder: '#cbd5e1',
+        }
+      : {
+          text: '#e2e8f0',
+          bg: '#0d1422',
+          link: '#f8c76a',
+          quoteBorder: '#334155',
+          quoteText: '#94a3b8',
+          tableBorder: '#334155',
+        };
+
   return [
     '<!DOCTYPE html>',
     '<html><head><meta charset="utf-8" />',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'none\'; script-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\';" />',
     '<style>',
-    'body { margin: 0; padding: 14px; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: #e2e8f0; background: #0d1422; overflow-wrap: anywhere; }',
-    'a, [data-defanged-href] { color: #f8c76a; text-decoration: underline dotted; cursor: not-allowed; }',
-    'blockquote { border-left: 3px solid #334155; margin: 8px 0; padding-left: 12px; color: #94a3b8; }',
-    'table { border-collapse: collapse; max-width: 100%; } td, th { border: 1px solid #334155; padding: 4px 8px; }',
+    `body { margin: 0; padding: 14px; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: ${palette.text}; background: ${palette.bg}; overflow-wrap: anywhere; }`,
+    `a, [data-defanged-href] { color: ${palette.link}; text-decoration: underline dotted; cursor: not-allowed; }`,
+    `blockquote { border-left: 3px solid ${palette.quoteBorder}; margin: 8px 0; padding-left: 12px; color: ${palette.quoteText}; }`,
+    `table { border-collapse: collapse; max-width: 100%; } td, th { border: 1px solid ${palette.tableBorder}; padding: 4px 8px; }`,
     '</style></head>',
     `<body>${sanitizedHtml}</body></html>`,
   ].join('');

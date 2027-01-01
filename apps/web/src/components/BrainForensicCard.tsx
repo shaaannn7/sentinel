@@ -1,24 +1,35 @@
 import React from 'react';
-import { motion } from 'framer-motion';
-import { Brain, Cpu, ShieldAlert, AlertTriangle, CheckCircle, Info, Sparkles, TrendingUp, TrendingDown } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { Brain, Cpu, ShieldAlert, Sparkles, TrendingDown, TrendingUp } from 'lucide-react';
 import { useBrainExplain } from '../lib/hooks/useBrain';
+import { Card } from './ui/Card';
+import { Chip } from './ui/Chip';
+import { Skeleton } from './ui/Skeleton';
+import { VerdictBadge } from './ui/VerdictBadge';
 
 interface BrainForensicCardProps {
   investigationId: string;
 }
 
+/**
+ * Advisory Brain v2 classifier explanation panel.
+ * Always presented as secondary advisory context separate from authoritative rule findings.
+ */
 export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigationId }) => {
   const { data: explanation, isLoading, error } = useBrainExplain(investigationId);
+  const prefersReducedMotion = useReducedMotion();
 
   if (isLoading) {
     return (
-      <div className="p-6 rounded-2xl border border-white/5 bg-bg-secondary/40 backdrop-blur-md animate-pulse space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-accent-cyan/10" />
-          <div className="h-4 w-48 bg-white/10 rounded" />
-        </div>
-        <div className="h-16 w-full bg-white/5 rounded-xl" />
-      </div>
+      <Card>
+        <Card.Body className="space-y-4">
+          <div className="flex items-center gap-3">
+            <Skeleton className="w-8 h-8 rounded-lg" />
+            <Skeleton className="h-4 w-52" />
+          </div>
+          <Skeleton className="h-16 w-full" />
+        </Card.Body>
+      </Card>
     );
   }
 
@@ -26,181 +37,180 @@ export const BrainForensicCard: React.FC<BrainForensicCardProps> = ({ investigat
     return null;
   }
 
-  const verdictColor =
-    explanation.verdict === 'MALICIOUS' ? 'text-purple-400 border-purple-500/20 bg-purple-500/10' :
-    explanation.verdict === 'PHISHING' ? 'text-accent-red border-accent-red/20 bg-accent-red/10' :
-    explanation.verdict === 'SUSPICIOUS' ? 'text-accent-amber border-accent-amber/20 bg-accent-amber/10' :
-    'text-accent-green border-accent-green/20 bg-accent-green/10';
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
-      className="rounded-2xl border border-white/10 bg-gradient-to-b from-bg-secondary via-bg-tertiary/60 to-bg-secondary p-6 md:p-8 backdrop-blur-md shadow-2xl space-y-6 relative overflow-hidden"
-    >
-      <div className="absolute top-0 right-0 w-80 h-80 bg-accent-cyan/5 rounded-full blur-3xl pointer-events-none" />
-
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/5 pb-5">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-accent-cyan/10 text-accent-cyan border border-accent-cyan/20 shadow-[0_0_15px_rgba(87,216,255,0.15)]">
-            <Brain className="w-5 h-5" />
+  const content = (
+    <Card>
+      <Card.Header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-8 h-8 rounded-md bg-surface-elevated border border-line-subtle flex items-center justify-center text-ink-secondary shrink-0">
+            <Brain className="w-4 h-4" aria-hidden="true" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-bold text-white tracking-tight">Brain Forensic Analysis</h3>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase bg-accent-cyan/10 text-accent-cyan border border-accent-cyan/20">
-                Triple-Ensemble
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="text-sm font-semibold text-ink-primary">Advisory Brain Explanation</h3>
+              <Chip label="Advisory · Non-authoritative" tone="info" variant="dot" />
+            </div>
+            <p className="text-xs text-ink-muted">
+              ML model distribution, rule signals, and threat memory (deterministic rules control investigation verdicts).
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-right">
+            <div className="text-xs text-ink-muted">Ensemble score</div>
+            <div className="text-lg font-semibold tabular-nums text-ink-primary">
+              {Math.round(explanation.risk_score)}
+              <span className="text-xs font-normal text-ink-muted">/100</span>
+            </div>
+          </div>
+          <VerdictBadge verdict={explanation.verdict.toLowerCase()} size="sm" />
+        </div>
+      </Card.Header>
+
+      <Card.Body className="space-y-5">
+        {explanation.narrative && (
+          <div className="px-3.5 py-2.5 rounded-md bg-surface-inset border border-line-subtle border-l-2 border-l-accent text-xs text-ink-secondary leading-relaxed flex items-start gap-2.5">
+            <Sparkles className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <span className="font-semibold text-ink-primary block mb-0.5">Model narrative</span>
+              <p className="text-xs text-ink-secondary leading-relaxed">{explanation.narrative}</p>
+            </div>
+          </div>
+        )}
+
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-ink-secondary flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+                Model class probabilities
+              </span>
+              <span className="text-ink-muted tabular-nums">
+                Predicted: <span className="font-medium text-ink-primary">{explanation.ml_label}</span> ({(explanation.ml_confidence * 100).toFixed(0)}%)
               </span>
             </div>
-            <p className="text-xs text-text-muted">ML Stack + Heuristic Rules + Threat Memory</p>
-          </div>
-        </div>
+            <div className="space-y-2.5 pt-1">
+              {Object.entries(explanation.raw_proba || {})
+                .sort(([, a], [, b]) => b - a)
+                .map(([cls, prob]) => {
+                  const upper = cls.toUpperCase();
+                  const barColor =
+                    upper === 'MALICIOUS'
+                      ? 'bg-verdict-malicious-accent'
+                      : upper === 'PHISHING'
+                      ? 'bg-verdict-phishing-accent'
+                      : upper === 'SUSPICIOUS'
+                      ? 'bg-verdict-suspicious-accent'
+                      : 'bg-verdict-benign-accent';
 
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <div className="text-xs text-text-muted font-mono">Ensemble Risk</div>
-            <div className="text-xl font-bold font-mono text-white">
-              {explanation.risk_score}<span className="text-xs text-text-muted">/100</span>
+                  const pct = Math.round(prob * 100);
+                  return (
+                    <div key={cls} className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-ink-secondary">{cls}</span>
+                        <span className="text-ink-primary font-medium tabular-nums">{pct}%</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-surface-elevated rounded-sm overflow-hidden">
+                        <div className={`h-full ${barColor} rounded-sm`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
-          <span className={`px-3 py-1 rounded-lg text-xs font-bold font-mono uppercase border ${verdictColor}`}>
-            {explanation.verdict}
-          </span>
-        </div>
-      </div>
 
-      {/* Narrative */}
-      {explanation.narrative && (
-        <div className="p-4 rounded-xl bg-bg-primary/50 border border-white/5 text-xs text-text-secondary leading-relaxed flex items-start gap-3">
-          <Sparkles className="w-4 h-4 text-accent-cyan flex-shrink-0 mt-0.5" />
-          <div>
-            <span className="font-semibold text-text-primary block mb-0.5">Analyst Narrative</span>
-            {explanation.narrative}
-          </div>
-        </div>
-      )}
-
-      {/* ML Probabilities & Top Rules Grid */}
-      <div className="grid md:grid-cols-2 gap-6">
-        {/* ML Model Class Distribution */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase font-mono text-text-muted flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-accent-cyan" /> ML Model Probabilities
+          <div className="space-y-2.5">
+            <span className="text-xs font-medium text-ink-secondary flex items-center gap-1.5">
+              <ShieldAlert className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+              Rule signals seen by ensemble
             </span>
-            <span className="text-[11px] font-mono text-accent-cyan font-medium">
-              Predicted: {explanation.ml_label} ({(explanation.ml_confidence * 100).toFixed(0)}%)
-            </span>
-          </div>
-          <div className="space-y-2 p-3.5 rounded-xl bg-bg-primary/30 border border-white/5">
-            {Object.entries(explanation.raw_proba || {})
-              .sort(([, a], [, b]) => b - a)
-              .map(([cls, prob]) => {
-                const barColor =
-                  cls === 'MALICIOUS' ? 'bg-purple-500' :
-                  cls === 'PHISHING' ? 'bg-accent-red' :
-                  cls === 'SUSPICIOUS' ? 'bg-accent-amber' :
-                  'bg-accent-green';
-
-                const pct = Math.round(prob * 100);
-                return (
-                  <div key={cls} className="space-y-1">
-                    <div className="flex justify-between text-[11px] font-mono">
-                      <span className="text-text-secondary">{cls}</span>
-                      <span className="text-text-primary font-semibold">{pct}%</span>
+            <div className="divide-y divide-line-subtle border-y border-line-subtle max-h-[190px] overflow-y-auto">
+              {explanation.top_rules.length === 0 ? (
+                <p className="text-xs text-ink-muted py-3">No high-severity rules reported.</p>
+              ) : (
+                explanation.top_rules.map((rule) => {
+                  const sevTone =
+                    rule.severity === 'CRITICAL' || rule.severity === 'HIGH'
+                      ? 'fail'
+                      : rule.severity === 'MEDIUM'
+                      ? 'warning'
+                      : 'neutral';
+                  return (
+                    <div
+                      key={rule.rule_id}
+                      className="flex items-start justify-between gap-2 py-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-medium text-accent">{rule.rule_id}</span>
+                          <Chip label={rule.severity} tone={sevTone} variant="dot" />
+                        </div>
+                        <p className="text-ink-secondary text-xs line-clamp-2">{rule.description}</p>
+                      </div>
+                      <span className="text-ink-primary font-medium whitespace-nowrap tabular-nums">
+                        +{rule.points} pts
+                      </span>
                     </div>
-                    <div className="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${pct}%` }}
-                        transition={{ duration: 0.5, ease: 'easeOut' }}
-                        className={`h-full ${barColor} rounded-full`}
-                      />
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {explanation.top_features.length > 0 && (
+          <div className="space-y-3 pt-4 border-t border-line-subtle">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-ink-secondary">Top feature weights</span>
+              <span className="text-ink-muted">Classifier feature importance</span>
+            </div>
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+              {explanation.top_features.slice(0, 6).map((feat) => {
+                const isRisk = feat.direction === 'increases_risk';
+                const isSafe = feat.direction === 'decreases_risk';
+                return (
+                  <div
+                    key={feat.name}
+                    className="p-3 rounded-lg bg-surface-inset border border-line-subtle space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-ink-primary font-medium truncate" title={feat.description}>
+                        {feat.description}
+                      </span>
+                      {isRisk && (
+                        <span className="flex items-center text-verdict-malicious-fg font-mono shrink-0">
+                          <TrendingUp className="w-3.5 h-3.5 mr-0.5" aria-hidden="true" />
+                          +risk
+                        </span>
+                      )}
+                      {isSafe && (
+                        <span className="flex items-center text-verdict-benign-fg font-mono shrink-0">
+                          <TrendingDown className="w-3.5 h-3.5 mr-0.5" aria-hidden="true" />
+                          -risk
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-xs font-mono text-ink-muted tabular-nums">
+                      <span>Val: {feat.value}</span>
+                      <span>Imp: {(feat.importance * 100).toFixed(1)}%</span>
                     </div>
                   </div>
                 );
               })}
+            </div>
           </div>
-        </div>
+        )}
+      </Card.Body>
+    </Card>
+  );
 
-        {/* Top Rule Signals */}
-        <div className="space-y-3">
-          <span className="text-xs uppercase font-mono text-text-muted flex items-center gap-1.5">
-            <ShieldAlert className="w-3.5 h-3.5 text-accent-amber" /> Triggered Heuristic Rules
-          </span>
-          <div className="space-y-2 p-3.5 rounded-xl bg-bg-primary/30 border border-white/5 max-h-[160px] overflow-y-auto">
-            {explanation.top_rules.length === 0 ? (
-              <p className="text-xs text-text-muted">No high-severity rules triggered.</p>
-            ) : (
-              explanation.top_rules.map((rule) => {
-                const sevColor =
-                  rule.severity === 'CRITICAL' ? 'text-accent-red bg-accent-red/10 border-accent-red/20' :
-                  rule.severity === 'HIGH' ? 'text-accent-red bg-accent-red/10 border-accent-red/20' :
-                  rule.severity === 'MEDIUM' ? 'text-accent-amber bg-accent-amber/10 border-accent-amber/20' :
-                  'text-text-secondary bg-white/5 border-white/10';
+  if (prefersReducedMotion) {
+    return content;
+  }
 
-                return (
-                  <div key={rule.rule_id} className="flex items-start justify-between gap-2 p-2 rounded-lg bg-bg-tertiary/40 border border-white/5 text-xs">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-accent-cyan text-[11px]">{rule.rule_id}</span>
-                        <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono border ${sevColor}`}>
-                          {rule.severity}
-                        </span>
-                      </div>
-                      <p className="text-text-secondary text-[11px] line-clamp-1">{rule.description}</p>
-                    </div>
-                    <span className="font-mono text-accent-amber font-bold text-[11px] whitespace-nowrap">
-                      +{rule.points} pts
-                    </span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Top Feature Importances */}
-      {explanation.top_features.length > 0 && (
-        <div className="space-y-3 pt-2 border-t border-white/5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase font-mono text-text-muted">Top Contributing Signals</span>
-            <span className="text-[11px] text-text-muted">RandomForest feature weights</span>
-          </div>
-          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-2">
-            {explanation.top_features.slice(0, 6).map((feat) => {
-              const isRisk = feat.direction === 'increases_risk';
-              const isSafe = feat.direction === 'decreases_risk';
-              return (
-                <div key={feat.name} className="p-2.5 rounded-xl bg-bg-primary/40 border border-white/5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-text-primary font-medium truncate max-w-[140px]" title={feat.description}>
-                      {feat.description}
-                    </span>
-                    {isRisk && (
-                      <span className="flex items-center text-accent-red font-mono text-[10px]">
-                        <TrendingUp className="w-3 h-3 mr-0.5" /> +risk
-                      </span>
-                    )}
-                    {isSafe && (
-                      <span className="flex items-center text-accent-green font-mono text-[10px]">
-                        <TrendingDown className="w-3 h-3 mr-0.5" /> -risk
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] font-mono text-text-muted">
-                    <span>Val: {feat.value}</span>
-                    <span>Imp: {(feat.importance * 100).toFixed(1)}%</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
+      {content}
     </motion.div>
   );
 };

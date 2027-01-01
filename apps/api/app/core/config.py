@@ -21,6 +21,7 @@ _WEAK_SECRETS = frozenset({
     "test",
     "123456",
     "default",
+    "dev-local-jwt-secret-change-in-production-32bytes",
 })
 
 
@@ -84,8 +85,11 @@ class Settings(BaseSettings):
     MAX_DECOMPRESSION_RATIO: float = 100.0
     MAX_AI_BODY_CHARS: int = 4000
     SCORE_VERSION: str = "2026.10"
+    TRUSTED_AUTHSERV_IDS: str = ""
+    TRUSTED_PROXY_IPS: str = ""
     ML_MODEL_SHA256: str = ""
     ML_MODEL_SIGNING_KEY: str = ""
+    ML_RUNTIME_MODEL_PATH: str = ""
 
     JWT_SECRET: str = ""
     JWT_ACCESS_MINUTES: int = 15

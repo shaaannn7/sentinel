@@ -56,6 +56,7 @@ def _configure_env(monkeypatch, tmp_path: Path, engine) -> str:
     monkeypatch.setattr(settings, "CONNECTORS_ENABLED", True)
     monkeypatch.setattr(settings, "CREDENTIALS_MASTER_KEY", master_key)
     monkeypatch.setattr(settings, "CREDENTIALS_MASTER_KEY_PREVIOUS", "")
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.alpha.test")
     return master_key
 
 
@@ -217,7 +218,7 @@ def test_report_phishing_attached_inline_dedup_hmac_and_safe_ack(monkeypatch, tm
 
             inv_detail = client.get(f"/api/v1/investigations/{d1['investigation_id']}", headers={"X-API-Key": key_admin}).json()
             assert inv_detail["sender"] == "security-notice@paypa1-example.test"
-            assert inv_detail["verdict"] == "malicious"
+            assert inv_detail["verdict"] == "phishing"
 
             # 2) Same Message-ID wrapped in a different outer forward -> deduplicated cleanly!
             outer2 = MIMEMultipart()

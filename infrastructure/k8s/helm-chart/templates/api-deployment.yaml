@@ -48,7 +48,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ include "sentinel.secretName" . }}
-                  key: DATABASE_URL
+                  key: APP_DATABASE_URL
             - name: REDIS_URL
               valueFrom:
                 secretKeyRef:

@@ -45,6 +45,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "sentinel.secretName" . }}
                   key: POSTGRES_PASSWORD
+            - name: POSTGRES_APP_USER
+              value: {{ .Values.postgres.appUser | quote }}
+            - name: POSTGRES_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sentinel.secretName" . }}
+                  key: POSTGRES_APP_PASSWORD
           livenessProbe:
             exec:
               command: ["pg_isready", "-U", {{ .Values.postgres.user | quote }}, "-d", {{ .Values.postgres.database | quote }}]
@@ -58,8 +65,17 @@ spec:
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
+            - name: postgres-init
+              mountPath: /docker-entrypoint-initdb.d/10-init-app-role.sh
+              subPath: 10-init-app-role.sh
+              readOnly: true
           resources:
             {{- toYaml .Values.postgres.resources | nindent 12 }}
+      volumes:
+        - name: postgres-init
+          configMap:
+            name: {{ include "sentinel.fullname" . }}-postgres-init
+            defaultMode: 0555
   volumeClaimTemplates:
     - metadata:
         name: postgres-data

@@ -395,7 +395,7 @@ def render_investigation_report(
                 rep_str = f"{rep * 100:.0f}%" if rep else "-"
                 tv_style = (
                     theme.get("error")
-                    if tv_raw == "malicious"
+                    if tv_raw in ("malicious", "phishing")
                     else (theme.get("warn") if tv_raw == "suspicious" else theme.get("ok") if tv_raw == "benign" else theme.get("text.muted"))
                 )
                 ind_table.add_row(

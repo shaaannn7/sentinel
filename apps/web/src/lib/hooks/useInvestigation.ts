@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type {
+  EnrichedIndicatorResult,
   FeedbackCreateRequest,
   InvestigationListParams,
   InvestigationStatus,
@@ -11,13 +12,24 @@ import type {
 const STALE_TIME = 15_000;
 const RETRY = 1;
 
-export function useInvestigations(params: InvestigationListParams = {}) {
+export interface UseInvestigationsQueryOptions {
+  enabled?: boolean;
+  refetchInterval?: number | false;
+  refetchOnWindowFocus?: boolean;
+}
+
+export function useInvestigations(
+  params: InvestigationListParams = {},
+  options: UseInvestigationsQueryOptions = {},
+) {
   return useQuery({
     queryKey: ['investigations', params],
-    queryFn: () => api.investigations.list(params),
+    queryFn: ({ signal }) => api.investigations.list(params, { signal }),
+    enabled: options.enabled ?? true,
     staleTime: STALE_TIME,
     retry: RETRY,
-    refetchOnWindowFocus: false,
+    refetchInterval: options.refetchInterval ?? false,
+    refetchOnWindowFocus: options.refetchOnWindowFocus ?? false,
   });
 }
 
@@ -126,9 +138,45 @@ export function useEnrichInvestigation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.investigations.enrich(id),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (Array.isArray(data?.results)) {
+        queryClient.setQueryData<EnrichedIndicatorResult[]>(['investigation', id, 'enrich'], data.results);
+      }
       void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
     },
+  });
+}
+
+export function useDeleteInvestigation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.investigations.remove(id),
+    onSuccess: (_res, id) => {
+      void queryClient.invalidateQueries({ queryKey: ['investigation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['investigations'] });
+    },
+  });
+}
+
+export function useInvestigationAuditLogs(
+  investigationId: string | undefined,
+  externalId: string | undefined,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: ['audit-logs', 'investigation', investigationId],
+    queryFn: async () => {
+      const res = await api.audit.list({ limit: 100 });
+      const filtered = (res.items || []).filter(
+        (entry) =>
+          entry.resource_id === investigationId ||
+          (externalId && String(entry.details?.external_id || '') === externalId),
+      );
+      return { items: filtered, totalFetched: res.items.length, totalTenantLogs: res.total };
+    },
+    enabled: Boolean(investigationId) && enabled,
+    staleTime: 10_000,
+    retry: RETRY,
   });
 }
 
@@ -157,17 +205,59 @@ export function useSubmitFeedback(id: string) {
     mutationFn: (payload: FeedbackCreateRequest) => api.investigations.submitFeedback(id, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['investigation', id, 'feedback'] });
+      void queryClient.invalidateQueries({ queryKey: ['feedback', 'tenant'] });
       void queryClient.invalidateQueries({ queryKey: ['brain', 'drift'] });
     },
   });
 }
 
-export function useHealth() {
+export function useHealth(enabled = true) {
   return useQuery({
     queryKey: ['health'],
     queryFn: () => api.health.ready(),
+    enabled,
     staleTime: 10_000,
-    refetchInterval: 30_000,
+    refetchInterval: enabled ? 30_000 : false,
     retry: 0,
+  });
+}
+
+export function useJobsStatus(enabled = true, refetchInterval: number | false = 30_000) {
+  return useQuery({
+    queryKey: ['jobs', 'status'],
+    queryFn: () => api.jobs.status(),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
+  });
+}
+
+export function useTenantFeedback(
+  limit = 200,
+  enabled = true,
+  refetchInterval: number | false = 30_000,
+) {
+  return useQuery({
+    queryKey: ['feedback', 'tenant', limit],
+    queryFn: () => api.feedback.list(limit),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
+  });
+}
+
+export function useConnectorsHealth(enabled = false, refetchInterval: number | false = 60_000) {
+  return useQuery({
+    queryKey: ['connectors', 'health'],
+    queryFn: () => api.connectors.list(),
+    enabled,
+    staleTime: STALE_TIME,
+    retry: RETRY,
+    refetchInterval: enabled ? refetchInterval : false,
+    refetchOnWindowFocus: enabled,
   });
 }

@@ -4,19 +4,35 @@ test.describe('SENTINEL Live Web Console E2E', () => {
   test('authenticates with HttpOnly session, uploads phishing artifact, verifies sandboxed iframe/graph/feedback/admin', async ({
     page,
   }) => {
-    // 1. Navigate to /login and verify security headers (CSP & X-Frame-Options)
-    const loginRes = await page.goto('/login');
+    // 1. Signed-out visit to protected route redirects to /login preserving safe next path
+    await page.goto('/admin');
+    await page.waitForURL(/\/login\?next=%2Fadmin/);
+
+    // 1b. Navigate to /login with unsafe protocol-relative next=//evil.com and verify security headers
+    const loginRes = await page.goto('/login?next=//evil.com');
     expect(loginRes?.status()).toBe(200);
     const headers = loginRes?.headers() || {};
     expect(headers['x-frame-options']).toBe('DENY');
     expect(headers['content-security-policy']).toContain("default-src 'self'");
 
     await page.fill('#login-email', 'e2e-owner@sentinel.local');
+    await page.fill('#login-password', 'WrongPassword!123');
+    await page.click('button[type="submit"]');
+    await expect(page.getByText('Sign-in failed')).toBeVisible();
+
     await page.fill('#login-password', 'E2EOwnerPassword!2026');
     await page.click('button[type="submit"]');
 
-    await page.waitForURL('**/');
+    // Open redirect blocked: lands cleanly on '/' instead of //evil.com
+    await page.waitForURL((url) => url.pathname === '/');
     await expect(page.getByText('e2e-owner@sentinel.local', { exact: true })).toBeVisible({ timeout: 10_000 });
+
+    // 1c. Verify Command Palette opens with Ctrl+K and closes with Escape
+    await page.keyboard.press('Control+k');
+    const paletteInput = page.getByRole('combobox');
+    await expect(paletteInput).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(paletteInput).toBeHidden();
 
     // 2. Upload crafted phishing .eml via dedicated upload page
     await page.goto('/investigations/new');

@@ -58,37 +58,34 @@ class Brain:
         parsed: Any,
         deterministic_score: Any,          # ScoreResult from scoring/engine.py
         investigation_id: Optional[str] = None,
-        persist_memory: bool = True,
+        persist_memory: bool = False,
+        tenant_id: str = "default",
     ) -> BrainResult:
         """
         Run the full brain pipeline and return a BrainResult.
 
-        Parameters
-        ----------
-        parsed               : ParsedEmail object from the email parser
-        deterministic_score  : ScoreResult from app.services.scoring.engine
-        investigation_id     : str | None  — used for memory correlation
-        persist_memory       : bool — record this verdict in the threat memory store
+        Unconfirmed analyses never auto-populate threat memory (persist_memory defaults
+        to False); only analyst-confirmed threats should call confirm_threat().
         """
         t0 = time.perf_counter()
 
         # ── 1. Advanced Rule Engine ──────────────────────────────────────
         rule_result = _run_rule_engine(parsed)
 
-        # ── 2. Ensemble Fusion (ML + Rules + Memory) ─────────────────────
-        fusion = _run_ensemble(parsed, deterministic_score, rule_result, investigation_id)
+        # ── 2. Ensemble Fusion (ML + Rules + Tenant Memory) ──────────────
+        fusion = _run_ensemble(parsed, deterministic_score, rule_result, investigation_id, tenant_id=tenant_id)
 
-        # ── 3. Final verdict (fusion wins over deterministic alone) ───────
+        # ── 3. Final verdict (advisory — deterministic scoring stays authoritative) ─
         verdict     = fusion["verdict"]
         risk_score  = fusion["risk_score"]
         confidence  = fusion["confidence"]
         explanation = fusion["explanation"]
 
-        # ── 4. Record in threat memory ───────────────────────────────────
+        # ── 4. Threat memory recording (explicit opt-in only) ────────────
         if persist_memory and verdict in ("PHISHING", "MALICIOUS", "SUSPICIOUS"):
             try:
                 from app.brain.memory.store import MemoryStore
-                MemoryStore.get().record(parsed, verdict, investigation_id)
+                MemoryStore.get(tenant_id=tenant_id).record(parsed, verdict, investigation_id)
             except Exception as exc:
                 logger.warning("brain.orchestrator: memory record failed — %s", exc)
 
@@ -126,19 +123,24 @@ class Brain:
         return BrainClassifier.get().retrain(n_per_class=n_per_class)
 
     @staticmethod
-    def memory_stats() -> Dict[str, Any]:
+    def memory_stats(tenant_id: str = "default") -> Dict[str, Any]:
         from app.brain.memory.store import MemoryStore
-        return MemoryStore.get().stats()
+        return MemoryStore.get(tenant_id=tenant_id).stats()
 
     @staticmethod
-    def confirm_threat(investigation_id: str, parsed: Any, verdict: str = "PHISHING") -> None:
+    def confirm_threat(
+        investigation_id: str,
+        parsed: Any,
+        verdict: str = "PHISHING",
+        tenant_id: str = "default",
+    ) -> None:
         from app.brain.memory.store import MemoryStore
-        MemoryStore.get().confirm_threat(investigation_id, parsed, verdict)
+        MemoryStore.get(tenant_id=tenant_id).confirm_threat(investigation_id, parsed, verdict)
 
     @staticmethod
-    def confirm_safe(investigation_id: str) -> None:
+    def confirm_safe(investigation_id: str, tenant_id: str = "default") -> None:
         from app.brain.memory.store import MemoryStore
-        MemoryStore.get().confirm_safe(investigation_id)
+        MemoryStore.get(tenant_id=tenant_id).confirm_safe(investigation_id)
 
 
 # ---------------------------------------------------------------------------
@@ -160,10 +162,11 @@ def _run_ensemble(
     deterministic_score: Any,
     rule_result: Any,
     investigation_id: Optional[str],
+    tenant_id: str = "default",
 ) -> Dict[str, Any]:
     try:
         from app.brain.ensemble.engine import get_engine
-        fusion = get_engine().analyse(parsed, deterministic_score, investigation_id)
+        fusion = get_engine().analyse(parsed, deterministic_score, investigation_id, tenant_id=tenant_id)
         # Blend with advanced rule verdict
         fusion["ml_prediction"] = {
             "label":         fusion.pop("ml_label", "?"),
@@ -212,6 +215,7 @@ def _build_report(
         "fused_threat_prob": fusion.get("fused_threat_prob", 0.0),
         "explanation":       fusion.get("explanation", ""),
         "ml": {
+            "status":        "experimental",
             "label":         fusion.get("ml_prediction", {}).get("label", "?"),
             "confidence":    fusion.get("ml_prediction", {}).get("confidence", 0.0),
             "probabilities": fusion.get("ml_prediction", {}).get("probabilities", {}),

@@ -5,8 +5,10 @@ from __future__ import annotations
 from contextlib import suppress
 from dataclasses import dataclass
 import imaplib
+import ipaddress
 import logging
 import select
+import socket
 import ssl
 import threading
 import time
@@ -80,8 +82,10 @@ class _ImapConnectionPool:
             _safe_logout(existing.client)
 
         try:
-            client = imaplib.IMAP4_SSL(
+            pinned_ip = _resolve_pinned_imap_ip(host)
+            client = _PinnedIMAP4_SSL(
                 host=host,
+                connect_ip=pinned_ip,
                 port=port,
                 ssl_context=ssl_context,
                 timeout=timeout_seconds,
@@ -123,6 +127,43 @@ _IMAP_POOL = _ImapConnectionPool()
 def clear_imap_pool() -> None:
     """Close and remove all cached pooled TLS IMAP connections."""
     _IMAP_POOL.clear()
+
+
+class _PinnedIMAP4_SSL(imaplib.IMAP4_SSL):
+    """IMAP4_SSL client connecting to a pre-validated IP while verifying TLS cert/SNI against original hostname."""
+
+    def __init__(
+        self,
+        *,
+        host: str,
+        connect_ip: str,
+        port: int,
+        ssl_context: ssl.SSLContext,
+        timeout: float,
+    ) -> None:
+        self._connect_ip = connect_ip
+        super().__init__(host=host, port=port, ssl_context=ssl_context, timeout=timeout)
+
+    def _create_socket(self, timeout: float | None):
+        raw_sock = socket.create_connection((self._connect_ip, self.port), timeout=timeout)
+        return self.ssl_context.wrap_socket(raw_sock, server_hostname=self.host)
+
+
+def _resolve_pinned_imap_ip(host: str) -> str:
+    host_l = host.lower().strip()
+    if settings.CONNECTOR_ALLOW_INSECURE_LOCAL_HTTP and host_l in {"127.0.0.1", "localhost", "::1"}:
+        return host
+    try:
+        ipaddress.ip_address(host_l)
+        return host_l
+    except ValueError:
+        pass
+    from app.services.threat_intel import resolve_and_validate_addresses
+
+    addresses = resolve_and_validate_addresses(host_l)
+    if not addresses:
+        raise ImapConnectorError("IMAP host could not be resolved to a safe public IP address")
+    return addresses[0]
 
 
 def _build_ssl_context(config: dict[str, Any]) -> ssl.SSLContext:

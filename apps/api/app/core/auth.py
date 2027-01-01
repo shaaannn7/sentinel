@@ -128,18 +128,14 @@ def _authenticate_db_key(db: Session, provided_key: str) -> Optional[AuthUser]:
     """Verify a provided key against active, unrevoked, non-expired database records."""
     from app.models.api_key import ApiKeyRecord
 
+    if not provided_key.startswith("snt_"):
+        return None
     prefix = provided_key[:12]
     candidates = (
         db.query(ApiKeyRecord)
         .filter(ApiKeyRecord.key_prefix == prefix, ApiKeyRecord.is_active.is_(True))
         .all()
     )
-    if not candidates:
-        candidates = (
-            db.query(ApiKeyRecord)
-            .filter(ApiKeyRecord.is_active.is_(True))
-            .all()
-        )
     now = datetime.now(timezone.utc)
     for row in candidates:
         if row.revoked_at is not None:
@@ -253,13 +249,17 @@ def resolve_current_user(
     env_entries = _env_key_hashes()
 
     if provided_key:
+        from app.core.limiter import set_verified_rate_limit_key
+
         if provided_key.count(".") == 2 and provided_key.startswith("eyJ"):
             principal = _authenticate_jwt(db, provided_key)
+            set_verified_rate_limit_key(request, provided_key)
             set_tenant_id(principal.tenant_id)
             return principal
 
         for role, key_name, key_hash in env_entries:
             if verify_api_key(provided_key, key_hash):
+                set_verified_rate_limit_key(request, provided_key)
                 set_tenant_id(DEFAULT_TENANT_ID)
                 return AuthUser(
                     role=role,
@@ -271,6 +271,7 @@ def resolve_current_user(
 
         db_user = _authenticate_db_key(db, provided_key)
         if db_user is not None:
+            set_verified_rate_limit_key(request, provided_key)
             set_tenant_id(db_user.tenant_id)
             return db_user
 

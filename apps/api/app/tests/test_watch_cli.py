@@ -46,9 +46,12 @@ def test_watch_stats_and_non_eml_skip(tmp_path: Path):
     assert stats.threats == 2
 
 
-def test_watch_analyse_file_runs_deterministic_analyzers():
+def test_watch_analyse_file_runs_deterministic_analyzers(monkeypatch):
     """Verify watch mode runs deterministic analyzers instead of empty findings."""
+    from app.core.config import settings
     from app.watch import _analyse_file
+
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.example")
 
     fixture = Path(__file__).resolve().parent / "fixtures" / "phishing-like.eml"
     verdict, score, confidence, _explanation, _elapsed = _analyse_file(fixture)

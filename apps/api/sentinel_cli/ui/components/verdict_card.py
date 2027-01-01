@@ -22,6 +22,8 @@ def verdict_symbol_and_style(
     v = (verdict or "unknown").strip().upper()
     if v == "MALICIOUS":
         return g.up, "MALICIOUS", f"bold {theme.get('verdict.malicious')}"
+    if v == "PHISHING":
+        return g.up, "PHISHING", f"bold {theme.get('verdict.malicious')}"
     if v == "SUSPICIOUS":
         return g.bullet, "SUSPICIOUS", f"bold {theme.get('verdict.suspicious')}"
     if v == "BENIGN":

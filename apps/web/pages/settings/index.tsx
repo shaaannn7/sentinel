@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
 import {
@@ -13,18 +13,40 @@ import {
   Sliders,
 } from 'lucide-react';
 import AppShell from '../../src/components/AppShell';
-import PageHeader from '../../src/components/PageHeader';
+import { Banner } from '../../src/components/ui/Banner';
+import { Card } from '../../src/components/ui/Card';
+import { Chip } from '../../src/components/ui/Chip';
+import { CopyButton } from '../../src/components/ui/CopyButton';
+import { KeyValueList } from '../../src/components/ui/KeyValueList';
+import { Page } from '../../src/components/ui/Page';
+import { cn } from '../../src/components/ui/cn';
 import { api, ApiError, getStoredApiKey, setStoredApiKey } from '../../src/lib/api/client';
 import { useAuth } from '../../src/lib/auth/AuthContext';
-import { useHealth } from '../../src/lib/hooks/useInvestigation';
 import { useBrainStatus } from '../../src/lib/hooks/useBrain';
+import { useHealth } from '../../src/lib/hooks/useInvestigation';
+
+type SettingsTabId = 'general' | 'security' | 'diagnostics';
+
+const TABS: Array<{ id: SettingsTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'general', label: 'Session & API Key', icon: Sliders },
+  { id: 'security', label: 'MFA & Mail Intake', icon: Shield },
+  { id: 'diagnostics', label: 'System Diagnostics', icon: Activity },
+];
 
 export default function SettingsPage() {
-  const { principal, refreshPrincipal } = useAuth();
-  const { data: health, isLoading: healthLoading, refetch: refetchHealth } = useHealth();
-  const { data: brainStatus } = useBrainStatus();
+  const { principal, hasPermission, refreshPrincipal } = useAuth();
+  const canReadBrain = hasPermission('brain:read');
+  const canAccessAdmin =
+    hasPermission('tenant:settings') ||
+    hasPermission('users:manage') ||
+    hasPermission('keys:manage') ||
+    hasPermission('audit:read');
 
-  const [activeTab, setActiveTab] = useState<'general' | 'security' | 'diagnostics'>('general');
+  const { data: health, isLoading: healthLoading, refetch: refetchHealth } = useHealth();
+  const { data: brainStatus } = useBrainStatus({ enabled: canReadBrain });
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('general');
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [apiKey, setApiKey] = useState(() => getStoredApiKey());
   const [savedKeySuccess, setSavedKeySuccess] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -33,6 +55,19 @@ export default function SettingsPage() {
   const [totpUri, setTotpUri] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [totpMessage, setTotpMessage] = useState<string | null>(null);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = TABS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setActiveTab(TABS[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
 
   const handleSaveApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +90,9 @@ export default function SettingsPage() {
       setTotpSecret(res.secret);
       setTotpUri(res.otpauth_uri);
     } catch (err) {
-      setAuthError(err instanceof ApiError ? `${err.message} (${err.code})` : 'TOTP enrollment failed');
+      setAuthError(
+        err instanceof ApiError ? `${err.message} (${err.code})` : 'TOTP enrollment failed',
+      );
     }
   };
 
@@ -64,48 +101,60 @@ export default function SettingsPage() {
     setAuthError(null);
     try {
       const res = await api.auth.verifyTotp({ code: totpCode.trim() });
-      setTotpMessage(res.totp_enabled ? 'TOTP MFA is now enabled on your account.' : 'Verification pending.');
+      setTotpMessage(
+        res.totp_enabled ? 'TOTP MFA is now enabled on your account.' : 'Verification pending.',
+      );
       setTotpCode('');
       setTotpSecret(null);
     } catch (err) {
-      setAuthError(err instanceof ApiError ? `${err.message} (${err.code})` : 'TOTP verification failed');
+      setAuthError(
+        err instanceof ApiError ? `${err.message} (${err.code})` : 'TOTP verification failed',
+      );
     }
   };
 
-  const tabs = [
-    { id: 'general', label: 'Session & API Key', icon: Sliders },
-    { id: 'security', label: 'MFA & Mail Intake', icon: Shield },
-    { id: 'diagnostics', label: 'System Diagnostics', icon: Activity },
-  ];
-
   return (
-    <AppShell>
+    <AppShell routeLabel="Settings">
       <Head>
         <title>Workspace Settings — SENTINEL</title>
       </Head>
 
-      <div className="mx-auto max-w-5xl px-4 md:px-8 py-8 space-y-6">
-        <PageHeader
+      <Page.Frame width="narrow">
+        <Page.Header
           title="Workspace & Personal Security"
-          description="Manage your active session credentials, TOTP multi-factor authentication, and service readiness."
+          description="Manage active session credentials, TOTP multi-factor authentication, and live service readiness diagnostics."
         />
 
-        <div className="flex border-b border-border-default space-x-1 overflow-x-auto">
-          {tabs.map((tab) => {
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="flex border-b border-line-subtle gap-1 overflow-x-auto"
+        >
+          {TABS.map((tab, idx) => {
             const Icon = tab.icon;
-            const isSelected = activeTab === tab.id;
+            const selected = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={`settings-tab-${tab.id}`}
+                role="tab"
                 type="button"
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                className={`flex items-center gap-2 px-4 py-3 text-xs md:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
-                  isSelected
-                    ? 'border-accent-cyan text-accent-cyan bg-bg-secondary/40'
-                    : 'border-transparent text-text-muted hover:text-text-secondary hover:bg-bg-hover'
-                }`}
+                aria-selected={selected}
+                aria-controls={`settings-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActiveTab(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={cn(
+                  'inline-flex items-center gap-2 px-3.5 min-h-[42px] text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap rounded-t-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                  selected
+                    ? 'border-accent text-accent bg-surface-raised'
+                    : 'border-transparent text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated/60',
+                )}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{tab.label}</span>
               </button>
             );
@@ -113,173 +162,224 @@ export default function SettingsPage() {
         </div>
 
         {authError && (
-          <div role="alert" className="p-3 rounded-lg border border-accent-red/30 bg-accent-red/10 text-xs text-accent-red">
+          <Banner tone="error" title="Authentication settings error">
             {authError}
-          </div>
+          </Banner>
         )}
 
-        {activeTab === 'general' && (
-          <div className="space-y-5">
-            <div className="p-5 rounded-lg border border-border-default bg-bg-secondary space-y-4">
-              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                <Key className="w-4 h-4 text-accent-cyan" />
-                API Key Session Fallback
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Recommended authentication is HttpOnly session cookies via <Link href="/login" className="text-accent-cyan underline">/login</Link>. For service or fallback usage, an analyst/admin API key can be kept in tab <code>sessionStorage</code>.
-              </p>
+        <Page.Body>
+          <div
+            key={activeTab}
+            role="tabpanel"
+            id={`settings-panel-${activeTab}`}
+            aria-labelledby={`settings-tab-${activeTab}`}
+            className="sentinel-tab-panel"
+          >
+            {activeTab === 'general' && (
+              <Card>
+                <Card.Header>
+                  <h2 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+                    <Key className="w-4 h-4 text-accent" aria-hidden="true" />
+                    <span>API Key Session Fallback</span>
+                  </h2>
+                </Card.Header>
+                <Card.Body className="p-4 sm:p-5 space-y-4">
+                  <p className="text-xs text-ink-secondary leading-relaxed">
+                    Recommended authentication uses HttpOnly session cookies via{' '}
+                    <Link href="/login" className="text-accent underline">
+                      /login
+                    </Link>
+                    . For service-account or fallback testing, an analyst/admin API key can be kept in tab{' '}
+                    <code className="font-mono">sessionStorage</code>.
+                  </p>
 
-              <form onSubmit={handleSaveApiKey} className="space-y-3 max-w-md">
-                <div>
-                  <label htmlFor="api-key-input" className="text-xs text-text-muted block mb-1">
-                    X-API-Key Header Value
-                  </label>
-                  <input
-                    id="api-key-input"
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="snt_..."
-                    className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-bg-primary border border-border-default text-text-primary focus:outline-none focus:border-accent-cyan"
-                  />
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent-cyan text-bg-primary hover:bg-accent-cyan/90"
-                  >
-                    Save Session Key
-                  </button>
-                  {savedKeySuccess && (
-                    <span className="text-xs text-accent-green flex items-center gap-1 font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Verified for {principal?.tenant_id}
-                    </span>
-                  )}
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'security' && (
-          <div className="space-y-5">
-            <div className="p-5 rounded-lg border border-border-default bg-bg-secondary space-y-4">
-              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                <Lock className="w-4 h-4 text-accent-cyan" />
-                TOTP Multi-Factor Authentication
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Enrolling TOTP adds an authenticator-app check on local password sign-in. Available for signed-in user accounts.
-              </p>
-
-              <button
-                type="button"
-                onClick={() => void handleEnrollTotp()}
-                className="px-3.5 py-2 rounded-lg border border-accent-cyan/30 bg-accent-cyan/10 text-accent-cyan text-xs font-semibold"
-              >
-                Generate New TOTP Secret
-              </button>
-
-              {totpSecret && (
-                <form onSubmit={handleVerifyTotp} className="p-4 rounded-lg border border-border-default bg-bg-primary space-y-3 text-xs font-mono">
-                  <div>
-                    <span className="text-text-muted block">Secret Key:</span>
-                    <code className="text-accent-cyan break-all">{totpSecret}</code>
-                  </div>
-                  {totpUri && (
+                  <form onSubmit={handleSaveApiKey} className="space-y-3 max-w-md">
                     <div>
-                      <span className="text-text-muted block">Provisioning URI:</span>
-                      <code className="text-text-secondary break-all">{totpUri}</code>
+                      <label
+                        htmlFor="api-key-input"
+                        className="block text-xs font-medium text-ink-muted mb-1"
+                      >
+                        X-API-Key Header Value
+                      </label>
+                      <input
+                        id="api-key-input"
+                        type="password"
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder="snt_..."
+                        className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-md bg-surface-inset border border-line-control text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-focus-ring"
+                      />
                     </div>
-                  )}
-                  <div className="flex items-center gap-2 pt-2">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder="6-digit code"
-                      className="rounded border border-border-default bg-bg-secondary px-3 py-1.5 text-text-primary"
-                      required
-                    />
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-md bg-accent-fill text-accent-fill-fg hover:bg-accent-fill-hover transition-colors"
+                      >
+                        Save Session Key
+                      </button>
+                      {savedKeySuccess && (
+                        <span className="text-xs text-status-success-fg inline-flex items-center gap-1 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Verified for {principal?.tenant_id}</span>
+                        </span>
+                      )}
+                    </div>
+                  </form>
+                </Card.Body>
+              </Card>
+            )}
+
+            {activeTab === 'security' && (
+              <div className="space-y-5">
+                <Card>
+                  <Card.Header>
+                    <h2 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-accent" aria-hidden="true" />
+                      <span>TOTP Multi-Factor Authentication</span>
+                    </h2>
+                  </Card.Header>
+                  <Card.Body className="p-4 sm:p-5 space-y-4">
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Enrolling TOTP adds an authenticator-app check on local password sign-in for user accounts.
+                    </p>
+
                     <button
-                      type="submit"
-                      className="px-3 py-1.5 rounded bg-accent-cyan text-bg-primary font-semibold"
+                      type="button"
+                      onClick={() => void handleEnrollTotp()}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-md border border-line-control bg-surface-elevated text-ink-primary text-xs font-semibold hover:bg-surface-raised transition-colors"
                     >
-                      Verify &amp; Enable
+                      Generate New TOTP Secret
                     </button>
-                  </div>
-                </form>
-              )}
 
-              {totpMessage && (
-                <div role="status" className="text-xs text-accent-green font-mono">
-                  {totpMessage}
-                </div>
-              )}
-            </div>
+                    {totpSecret && (
+                      <form
+                        onSubmit={handleVerifyTotp}
+                        className="p-4 rounded-lg border border-line-subtle bg-surface-inset space-y-3 text-xs font-mono"
+                      >
+                        <div className="space-y-1">
+                          <span className="text-ink-muted block">Secret Key:</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code className="text-accent break-all">{totpSecret}</code>
+                            <CopyButton value={totpSecret} label="Copy secret" />
+                          </div>
+                        </div>
+                        {totpUri && (
+                          <div className="space-y-1">
+                            <span className="text-ink-muted block">Provisioning URI:</span>
+                            <code className="text-ink-secondary break-all block">{totpUri}</code>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2 pt-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label="6-digit verification code"
+                            value={totpCode}
+                            onChange={(e) => setTotpCode(e.target.value)}
+                            placeholder="6-digit code"
+                            className="min-h-[36px] rounded-md border border-line-control bg-surface-raised px-3 py-1.5 text-xs text-ink-primary focus:outline-none focus:ring-2 focus:ring-focus-ring"
+                            required
+                          />
+                          <button
+                            type="submit"
+                            className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-accent-fill text-accent-fill-fg font-semibold text-xs hover:bg-accent-fill-hover transition-colors"
+                          >
+                            Verify &amp; Enable
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
-            <div className="p-5 rounded-lg border border-border-default bg-bg-secondary space-y-3">
-              <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                <Mail className="w-4 h-4 text-accent-cyan" />
-                Mail Ingestion &amp; Organization Policies
-              </h3>
-              <p className="text-xs text-text-secondary">
-                Tenant connectors (Microsoft 365, Google Workspace, IMAP, Report Phishing), retention schedules, and third-party AI opt-in controls are managed in the Admin Console.
-              </p>
-              <Link
-                href="/admin"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent-cyan/15 border border-accent-cyan/30 text-accent-cyan text-xs font-semibold"
-              >
-                Open Admin Console →
-              </Link>
-            </div>
-          </div>
-        )}
+                    {totpMessage && (
+                      <Banner tone="success" title="MFA status">
+                        {totpMessage}
+                      </Banner>
+                    )}
+                  </Card.Body>
+                </Card>
 
-        {activeTab === 'diagnostics' && (
-          <div className="space-y-5">
-            <div className="p-5 rounded-lg border border-border-default bg-bg-secondary space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-accent-cyan" />
-                  Live Readiness &amp; Subsystems
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => void refetchHealth()}
-                  className="px-2.5 py-1 text-xs rounded border border-border-default hover:bg-bg-hover text-text-secondary flex items-center gap-1"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${healthLoading ? 'animate-spin' : ''}`} />
-                  <span>Check</span>
-                </button>
+                <Card>
+                  <Card.Header>
+                    <h2 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+                      <Mail className="w-4 h-4 text-accent" aria-hidden="true" />
+                      <span>Mail Ingestion &amp; Organization Policies</span>
+                    </h2>
+                  </Card.Header>
+                  <Card.Body className="p-4 sm:p-5 space-y-3">
+                    <p className="text-xs text-ink-secondary leading-relaxed">
+                      Tenant connectors (Microsoft 365, Google Workspace, IMAP, Report Phishing), retention schedules, and third-party AI opt-in controls are governed in the Admin Console.
+                    </p>
+                    {canAccessAdmin ? (
+                      <Link
+                        href="/admin"
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-md border border-line-control bg-surface-elevated text-accent text-xs font-semibold hover:bg-surface-raised transition-colors"
+                      >
+                        Open Admin Console →
+                      </Link>
+                    ) : (
+                      <Chip label="Admin role required for tenant configuration" tone="neutral" />
+                    )}
+                  </Card.Body>
+                </Card>
               </div>
+            )}
 
-              <div className="grid sm:grid-cols-3 gap-3 text-xs font-mono">
-                <div className="p-3 rounded-lg border border-border-default bg-bg-primary space-y-1">
-                  <span className="text-text-muted">Readiness (/ready)</span>
-                  <div className="font-semibold text-accent-green">
-                    {health?.ready ? 'Ready' : healthLoading ? 'Checking...' : 'Check Pending'}
-                  </div>
-                </div>
-                <div className="p-3 rounded-lg border border-border-default bg-bg-primary space-y-1">
-                  <span className="text-text-muted">Brain Classifier</span>
-                  <div className="flex items-center gap-1.5 font-semibold text-accent-cyan">
-                    <Cpu className="w-3.5 h-3.5" />
-                    <span>{brainStatus?.version ? `v${brainStatus.version}` : '—'}</span>
-                  </div>
-                </div>
-                <div className="p-3 rounded-lg border border-border-default bg-bg-primary space-y-1">
-                  <span className="text-text-muted">Active Tenant Role</span>
-                  <div className="font-semibold text-text-primary uppercase">
-                    {principal?.role || 'Unauthenticated'}
-                  </div>
-                </div>
-              </div>
-            </div>
+            {activeTab === 'diagnostics' && (
+              <Card>
+                <Card.Header className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-base font-semibold text-ink-primary flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-accent" aria-hidden="true" />
+                    <span>Live Readiness &amp; Subsystems</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => void refetchHealth()}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-md border border-line-control bg-surface-raised text-xs text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${healthLoading ? 'motion-safe:animate-spin text-accent' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Check readiness</span>
+                  </button>
+                </Card.Header>
+
+                <Card.Body className="p-4 sm:p-5">
+                  <KeyValueList columns={3}>
+                    <KeyValueList.Item label="Readiness (/ready)">
+                      <Chip
+                        label={
+                          health?.ready
+                            ? 'Ready'
+                            : healthLoading
+                              ? 'Checking…'
+                              : 'Unavailable'
+                        }
+                        tone={health?.ready ? 'pass' : 'warning'}
+                      />
+                    </KeyValueList.Item>
+                    <KeyValueList.Item label="Brain Classifier">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs text-ink-primary">
+                        <Cpu className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                        <span>
+                          {!canReadBrain
+                            ? 'Restricted (brain:read)'
+                            : brainStatus?.version
+                              ? `v${brainStatus.version}`
+                              : 'Unavailable'}
+                        </span>
+                      </span>
+                    </KeyValueList.Item>
+                    <KeyValueList.Item label="Active Tenant Role" mono>
+                      {(principal?.role || 'Unauthenticated').toUpperCase()}
+                    </KeyValueList.Item>
+                  </KeyValueList>
+                </Card.Body>
+              </Card>
+            )}
           </div>
-        )}
-      </div>
+        </Page.Body>
+      </Page.Frame>
     </AppShell>
   );
 }

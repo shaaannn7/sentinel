@@ -11,15 +11,13 @@ export default function PageHeader({ title, description, action, children }: Pag
   return (
     <header className={`mb-6 ${action ? 'flex items-start justify-between gap-4' : ''}`}>
       <div>
-        <h1 className="text-2xl font-semibold text-text-primary tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold text-ink-primary tracking-tight">{title}</h1>
         {description && (
-          <p className="text-text-secondary mt-1 max-w-2xl">{description}</p>
+          <p className="text-sm text-ink-secondary mt-1 max-w-2xl">{description}</p>
         )}
         {children}
       </div>
-      {action && (
-        <div className="flex-shrink-0 mt-2 md:mt-0">{action}</div>
-      )}
+      {action && <div className="flex-shrink-0 mt-2 md:mt-0">{action}</div>}
     </header>
   );
 }

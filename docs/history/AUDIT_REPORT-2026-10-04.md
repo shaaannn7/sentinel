@@ -1,3 +1,5 @@
+> **Historical document:** This audit snapshot reflects commit state as of **2026-10-04**. Many items listed below as "NOT FIXED" have since been remediated and verified in subsequent hardening passes. See [`docs/implementation-progress.md`](../implementation-progress.md) and [`docs/uplift/LEDGER.md`](../uplift/LEDGER.md) for current status.
+
 # SENTINEL Security Audit Report
 
 **Date:** 2026-10-04

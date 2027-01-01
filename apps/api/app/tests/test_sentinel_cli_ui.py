@@ -388,6 +388,7 @@ def test_cli_subprocess_fixtures_nocolor_json_and_pty_teardown(tmp_path: Path) -
         DATABASE_URL=f"sqlite:///{db_file}",
         UPLOAD_DIR=str(up_dir),
         NO_COLOR="1",
+        TRUSTED_AUTHSERV_IDS="mx.example",
         PYTHONPATH=str(REPO_ROOT / "apps" / "api"),
     )
     phish = FIXTURES_DIR / "phishing-like.eml"
@@ -404,10 +405,10 @@ def test_cli_subprocess_fixtures_nocolor_json_and_pty_teardown(tmp_path: Path) -
     assert p.returncode == 3
     assert "\x1b" not in p.stdout
     data = json.loads(p.stdout)
-    assert data["verdict"].lower() == "malicious"
+    assert data["verdict"].lower() == "phishing"
     assert "auth_results" in data and "score_breakdown" in data
 
-    # 2. attachment-risk.eml renders cleanly without crashing
+    # 2. attachment-risk.eml renders cleanly without crashing (score 30 -> SUSPICIOUS, exit 2)
     p_att = subprocess.run(
         [sys.executable, str(REPO_ROOT / "apps" / "api" / "cli.py"), "analyze", str(attach), "--full", "--exit-code"],
         env=env,
@@ -415,7 +416,7 @@ def test_cli_subprocess_fixtures_nocolor_json_and_pty_teardown(tmp_path: Path) -
         text=True,
         timeout=30,
     )
-    assert p_att.returncode == 3
+    assert p_att.returncode == 2
     assert "invoice.pdf.exe" in p_att.stdout
     assert "\x1b" not in p_att.stdout
 

@@ -38,6 +38,14 @@ export function forwardToBackend(
       outgoingHeaders[k] = v;
     }
 
+    const remoteAddr = req.socket?.remoteAddress || '';
+    if (remoteAddr) {
+      const prevForwarded = outgoingHeaders['x-forwarded-for'];
+      const prevStr = Array.isArray(prevForwarded) ? prevForwarded.join(', ') : prevForwarded || '';
+      outgoingHeaders['x-forwarded-for'] = prevStr ? `${prevStr}, ${remoteAddr}` : remoteAddr;
+      outgoingHeaders['x-real-ip'] = remoteAddr;
+    }
+
     const proxyReq = client.request(
       targetUrl,
       {

@@ -8,10 +8,11 @@ from typing import Any
 
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 from sqlalchemy import inspect as sa_inspect, text
 
 from app.core.config import settings
+from app.core.limiter import limiter
 from app.core.metrics import refresh_queue_depth_metrics, render_prometheus_metrics
 from app.db.session import engine as _default_engine
 from app.services.queue import get_redis_connection, resolve_queue_mode
@@ -94,13 +95,15 @@ def _check_redis_and_queue() -> tuple[str, dict[str, Any], bool]:
 
 
 @router.get("/health")
-async def health_check():
+@limiter.exempt
+async def health_check(request: Request):
     """Liveness probe — confirms the API process is up."""
     return {"status": "ok"}
 
 
 @router.get("/ready")
-async def readiness_check(response: Response):
+@limiter.exempt
+async def readiness_check(request: Request, response: Response):
     """Deep readiness probe verifying database, Alembic migrations, Redis, and worker queue state."""
     db_status = "unavailable"
     migrations_status = "unknown"
@@ -140,7 +143,8 @@ async def readiness_check(response: Response):
 
 
 @router.get("/metrics", include_in_schema=False)
-async def prometheus_metrics() -> Response:
+@limiter.exempt
+async def prometheus_metrics(request: Request) -> Response:
     """Expose Prometheus text exposition metrics for scrapers."""
     payload, content_type = render_prometheus_metrics()
     return Response(content=payload, media_type=content_type)

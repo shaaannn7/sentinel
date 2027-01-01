@@ -76,6 +76,7 @@ def _setup_env(
     monkeypatch.setattr(session_mod, "engine", test_engine)
     monkeypatch.setattr(session_mod, "SessionLocal", test_session)
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.example.com")
     monkeypatch.setenv("SENTINEL_CONFIG_DIR", str(cfg_dir))
     monkeypatch.setenv("SENTINEL_GMAIL_DISABLE_KEYRING", "1")
     for k, v in server.env_vars().items():

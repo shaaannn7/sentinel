@@ -9,7 +9,10 @@ import zipfile
 import zlib
 from email.message import Message
 
-from app.services.email_parser.body import detect_html_smuggling_cues
+from app.services.email_parser.body import (
+    detect_html_credential_form_cues,
+    detect_html_smuggling_cues,
+)
 from app.services.email_parser.models import Attachment
 
 
@@ -121,21 +124,35 @@ def extract_attachments(
     """
     out: list[Attachment] = []
     part_count = 0
-    for part in msg.walk():
+    stack: list[Message] = [msg]
+    while stack:
         if deadline is not None and time.monotonic() > deadline:
             raise ValueError("Email attachment parsing exceeded time limit")
+        part = stack.pop(0)
         part_count += 1
         if part_count > 1000 or len(out) >= max_attachments:
             break
+        # Do not descend into attached message/rfc822 subtrees; parse_email analyzes them separately.
+        if part is not msg and part.get_content_type().lower() == "message/rfc822":
+            continue
         if part.is_multipart():
+            payload = part.get_payload()
+            if isinstance(payload, list):
+                children = [child for child in payload if isinstance(child, Message)]
+                stack = children + stack
             continue
         disposition = (part.get("Content-Disposition") or "").lower()
         try:
             filename = part.get_filename()
         except Exception:
             filename = None
-        # Treat as attachment if disposition explicitly says so OR filename is present and not text/*
-        if "attachment" in disposition or (filename and part.get_content_maintype() != "text"):
+        # Treat as attachment if disposition says so, filename is non-text, or filename is active markup (.html/.htm/.svg)
+        fname_ext = _extension(filename) if filename else ""
+        if (
+            "attachment" in disposition
+            or (filename and part.get_content_maintype() != "text")
+            or (filename and fname_ext in {"html", "htm", "svg"})
+        ):
             try:
                 payload = part.get_payload(decode=True) or b""
             except Exception:
@@ -163,10 +180,12 @@ def extract_attachments(
             )
             suspicious = ext in _SUSPICIOUS_EXT or magic in {"PE", "ELF", "DOS", "SCRIPT", "SVG", "HTML"}
             smuggling_cues: list[str] = []
-            if ext in {"html", "htm", "svg"} or magic in {"HTML", "SVG"}:
+            form_cues: list[str] = []
+            if ext in {"html", "htm", "svg"} or magic in {"HTML", "SVG"} or part.get_content_type().lower() in {"text/html", "image/svg+xml"}:
                 decoded_head = payload[:262144].decode("utf-8", errors="ignore")
                 smuggling_cues = detect_html_smuggling_cues(decoded_head)
-                if smuggling_cues:
+                form_cues = detect_html_credential_form_cues(decoded_head)
+                if smuggling_cues or form_cues:
                     suspicious = True
 
             out.append(Attachment(
@@ -178,5 +197,6 @@ def extract_attachments(
                 is_suspicious=suspicious,
                 magic_bytes=magic,
                 smuggling_indicators=smuggling_cues,
+                form_indicators=form_cues,
             ))
     return out

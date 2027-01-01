@@ -21,15 +21,10 @@ Usage
 
 from __future__ import annotations
 
-import gzip
 import hashlib
-import io
 import logging
-import os
-import re
 import shutil
 import tarfile
-import time
 import urllib.request
 import urllib.error
 from dataclasses import dataclass, field
@@ -243,7 +238,8 @@ def _extract_tar_emails(archive: Path, out_dir: Path, prefix: str = "") -> int:
 # ── CLI entry point ───────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    import argparse, sys
+    import argparse
+    import sys
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     p = argparse.ArgumentParser(description="Download SENTINEL training corpora")
     p.add_argument("--quick", action="store_true", help="Only SpamAssassin (fastest)")

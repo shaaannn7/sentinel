@@ -48,7 +48,7 @@ def get_brain_status(user: AuthUser = Depends(require_permission("brain:read")))
         clf = BrainClassifier.get()
         meta = clf.meta or {}
         model_loaded = clf._pipe is not None
-        model_error = None
+        model_error = clf.last_retrain_error
     except Exception as exc:
         logger.error("brain_status_model_unavailable: %s", exc)
         clf = None
@@ -56,11 +56,16 @@ def get_brain_status(user: AuthUser = Depends(require_permission("brain:read")))
         model_loaded = False
         model_error = "model unavailable; inspect server logs"
 
-    memory = MemoryStore.get()
+    memory = MemoryStore.get(tenant_id=user.tenant_id)
     mem_stats = memory.stats()
 
     return {
         "version": "2.0",
+        "status": "experimental",
+        "experimental_notice": (
+            "Experimental synthetic-trained advisory model; deterministic rules remain "
+            "authoritative until validated on real mail against a TF-IDF baseline."
+        ),
         "architecture": "Stacked Ensemble (RandomForest + GradientBoosting + LogisticRegression)",
         "model_loaded": model_loaded,
         "model_error": model_error,

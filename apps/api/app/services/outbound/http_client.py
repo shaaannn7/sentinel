@@ -76,9 +76,9 @@ def send_json_with_retries(
     validated_url = validate_connector_endpoint(url)
     pinned_url, host = pin_url_to_resolved_ip(validated_url)
     parsed_url = urlsplit(validated_url)
-    host_header = host
+    host_header = f"[{host}]" if ":" in host else host
     if parsed_url.port is not None:
-        host_header = f"{host}:{parsed_url.port}"
+        host_header = f"{host_header}:{parsed_url.port}"
     pinned_headers = dict(headers)
     pinned_headers["Host"] = host_header
     attempts_limit = max(1, int(max_attempts or (settings.PROVIDER_RETRY_ATTEMPTS + 1)))
@@ -89,7 +89,7 @@ def send_json_with_retries(
     with httpx.Client(
         timeout=settings.OUTBOUND_HTTP_TIMEOUT_SECONDS,
         follow_redirects=False,
-        trust_env=host not in {"127.0.0.1", "localhost", "::1"},
+        trust_env=False,
     ) as client:
         for attempt in range(1, attempts_limit + 1):
             try:

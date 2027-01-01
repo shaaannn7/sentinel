@@ -465,7 +465,11 @@ def sync_connector_now(
         except ImapAuthError as exc:
             err_msg = record_connector_error(connector, exc)
             db.commit()
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=err_msg) from exc
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=err_msg,
+                headers={"X-Auth-Scope": "upstream-connector"},
+            ) from exc
         except Exception as exc:
             err_msg = record_connector_error(connector, exc)
             db.commit()
