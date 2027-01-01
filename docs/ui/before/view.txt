@@ -1,0 +1,66 @@
+
+╭─────────────────────────────────────────── 🛡️  INVESTIGATION INV-C30DABF9 ───────────────────────────────────────────╮
+│                                                                                                                      │
+│        Subject:  Urgent verification                                                                                 │
+│         Sender:  notice@paypa1-example.test                                                                          │
+│        Verdict:   🚨 MALICIOUS                                                                                       │
+│     Risk Score:  [HIGH RISK] █████████████░░░░░░░░░░░ 56/100                                                         │
+│     Confidence:  66.7% (MEDIUM)                                                                                      │
+│         Status:  COMPLETED                                                                                           │
+│      Timestamp:  2026-12-07 08:03:46 UTC                                                                             │
+│        Summary:  Malicious assessment (56/100, medium confidence). 6 evidence-backed finding(s); evidence            │
+│                  completeness 67%. Advisory Brain v2: malicious (70/100, high confidence).                           │
+│                                                                                                                      │
+╰───────────────────────────────────── UUID: c30dabf9-6ea2-4922-80d4-ec35c1e51271 ─────────────────────────────────────╯
+╭─────────────────── 📊 Score Breakdown ────────────────────╮ ╭─ 🔐 Email Authentication (SPF/DKIM/DMARC) ─╮
+│ ╭────────────────┬──────────┬───────────────────────────╮ │ │ ╭───────────────┬───────────┬────────────╮ │
+│ │ Category       │   Points │ Weight                    │ │ │ │ Protocol      │  Result   │ Details    │ │
+│ ├────────────────┼──────────┼───────────────────────────┤ │ │ ├───────────────┼───────────┼────────────┤ │
+│ │ AUTHENTICATION │   25 pts │ ■■■■■■■■■■■■■■■■■■■■■■■■■ │ │ │ │ SPF           │    FAIL   │ -          │ │
+│ │ DOMAIN         │ 16.0 pts │ ■■■■■■■■■■■■■■■■          │ │ │ │ DKIM          │    FAIL   │ -          │ │
+│ │ CONTENT        │ 15.0 pts │ ■■■■■■■■■■■■■■■           │ │ │ │ DMARC         │    FAIL   │ -          │ │
+│ │ SENDER         │    0 pts │                           │ │ │ ╰───────────────┴───────────┴────────────╯ │
+│ │ URL            │    0 pts │                           │ │ ╰────────────────────────────────────────────╯
+│ │ ATTACHMENT     │    0 pts │                           │ │                                               
+│ │ INFRASTRUCTURE │    0 pts │                           │ │                                               
+│ │ HEADER         │    0 pts │                           │ │                                               
+│ │ IP             │    0 pts │                           │ │                                               
+│ ╰────────────────┴──────────┴───────────────────────────╯ │                                               
+╰───────────────────────────────────────────────────────────╯                                               
+╭────────────────────────────────────────── 🚨 Evidence-Backed Findings (6) ───────────────────────────────────────────╮
+│ ╭──────┬──────────────┬────────────────────────────────────┬──────────┬────────────────────────────────────────────╮ │
+│ │  #   │   Severity   │ Finding Title                      │   Points │ Description & Evidence Ref                 │ │
+│ ├──────┼──────────────┼────────────────────────────────────┼──────────┼────────────────────────────────────────────┤ │
+│ │  1   │    MEDIUM    │ SPF authentication failed          │      +10 │ Receiving MTA recorded SPF=FAIL; sending   │ │
+│ │      │              │                                    │          │ host IP is unauthorized by domain policy.  │ │
+│ │      │              │                                    │          │ Refs: EVD-3D2C604A31DF                     │ │
+│ │  2   │    MEDIUM    │ DKIM authentication failed         │      +10 │ DKIM signature verification failed,        │ │
+│ │      │              │                                    │          │ indicating header/body tampering or key    │ │
+│ │      │              │                                    │          │ mismatch.                                  │ │
+│ │      │              │                                    │          │ Refs: EVD-47CAC3B4F7E0                     │ │
+│ │  3   │     HIGH     │ DMARC authentication failed        │      +15 │ Both SPF and DKIM failed to align with the │ │
+│ │      │              │                                    │          │ visible RFC5322.From domain under DMARC.   │ │
+│ │      │              │                                    │          │ Refs: EVD-C849BFE0E5E3                     │ │
+│ │  4   │    MEDIUM    │ Potential lookalike domain         │      +16 │ Observed domain paypa1-example.test        │ │
+│ │      │              │                                    │          │ visually resembles protected domain        │ │
+│ │      │              │                                    │          │ paypal.com (similarity 100%).              │ │
+│ │      │              │                                    │          │ Refs: EVD-42E93F927D2E                     │ │
+│ │  5   │    MEDIUM    │ Urgency-based social engineering   │       +5 │ Time-pressure phrasing tries to rush       │ │
+│ │      │              │ language detected.                 │          │ recipient action without verification.     │ │
+│ │      │              │                                    │          │ Refs: EVD-C9EEBCDFBA20                     │ │
+│ │  6   │    MEDIUM    │ Credential request language        │      +10 │ Message solicits password, login, MFA      │ │
+│ │      │              │ observed.                          │          │ code, or credential re-entry.              │ │
+│ │      │              │                                    │          │ Refs: EVD-018AE0E3DF2B                     │ │
+│ ╰──────┴──────────────┴────────────────────────────────────┴──────────┴────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────────────── 🌐 Extracted Indicators of Compromise (4) ──────────────────────────────────────╮
+│ ╭───────────────┬────────────────────────┬─────────────────────┬───────────────────────────────────────────────────╮ │
+│ │ Type          │     Threat Verdict     │     Reputation      │ Indicator Value                                   │ │
+│ ├───────────────┼────────────────────────┼─────────────────────┼───────────────────────────────────────────────────┤ │
+│ │ URL           │         UNKNOWN        │          -          │ https://paypa1-example.test/login                 │ │
+│ │ DOMAIN        │         UNKNOWN        │          -          │ paypa1-example.test                               │ │
+│ │ DOMAIN        │       SUSPICIOUS       │         48%         │ example.net                                       │ │
+│ │ DOMAIN        │         UNKNOWN        │          -          │ mx.example                                        │ │
+│ ╰───────────────┴────────────────────────┴─────────────────────┴───────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+

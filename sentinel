@@ -19,21 +19,9 @@ case "${1:-}" in
     shift
     run_cli "$@"
     ;;
-  help|--help|-h)
-    cat <<'EOF'
-SENTINEL — Terminal Email Threat Detection & Forensics
-
-Everything happens in your terminal:
-  ./sentinel                    Open the interactive command center
-  ./sentinel status             Show the SOC command dashboard
-  ./sentinel analyze file.eml   Analyze an email artifact
-  ./sentinel watch ./dropbox    Monitor a folder for new .eml files
-
-Examples:
-  ./sentinel status --animate
-  ./sentinel analyze path/to/message.eml --ai
-  ./sentinel list
-EOF
+  help)
+    shift
+    run_cli "--help" "$@"
     ;;
   *)
     run_cli "$@"

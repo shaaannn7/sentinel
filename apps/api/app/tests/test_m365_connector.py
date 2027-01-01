@@ -205,6 +205,17 @@ def _fake_m365_server():
 
 
 def test_m365_delta_token_refresh_throttling_and_webhooks(monkeypatch, tmp_path: Path):
+    import socket
+
+    real_getaddrinfo = socket.getaddrinfo
+    monkeypatch.setattr(
+        "app.services.threat_intel.socket.getaddrinfo",
+        lambda host, *args, **kwargs: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+            if str(host).lower() == "sentinel.example.com"
+            else real_getaddrinfo(host, *args, **kwargs)
+        ),
+    )
     """M365 connector runs read-only folder probes, delta polling, 401/429 handling, and webhook intake."""
     clear_m365_token_cache()
     engine, Session = _make_test_db()

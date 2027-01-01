@@ -59,3 +59,11 @@ apps/api/app/brain/training/corpus_cache/
 .env.local
 .env.production.local
 .env.development.local
+
+# Gmail OAuth client secrets, local fallback tokens, and lock files
+gmail_tokens.json
+gmail_client.json
+gmail_metadata.json
+*gmail_tokens*.json
+*gmail_client*.json
+.gmail_*.lock

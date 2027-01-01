@@ -75,10 +75,10 @@ def send_json_with_retries(
     """Execute a bounded JSON HTTP request with exponential jittered retries on transient failures."""
     validated_url = validate_connector_endpoint(url)
     pinned_url, host = pin_url_to_resolved_ip(validated_url)
-    parsed = urlsplit(validated_url)
+    parsed_url = urlsplit(validated_url)
     host_header = host
-    if parsed.port is not None:
-        host_header = f"{host}:{parsed.port}"
+    if parsed_url.port is not None:
+        host_header = f"{host}:{parsed_url.port}"
     pinned_headers = dict(headers)
     pinned_headers["Host"] = host_header
     attempts_limit = max(1, int(max_attempts or (settings.PROVIDER_RETRY_ATTEMPTS + 1)))
@@ -99,7 +99,7 @@ def send_json_with_retries(
                     "content": body_bytes,
                     "headers": pinned_headers,
                 }
-                if parsed.scheme.lower() == "https":
+                if parsed_url.scheme.lower() == "https":
                     try:
                         ipaddress.ip_address(host)
                     except ValueError:

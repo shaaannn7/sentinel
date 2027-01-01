@@ -28,7 +28,7 @@ jobs:
 
       - name: Execute evaluation suite on held-out corpus
         run: |
-          python -m app.eval.run --split test --out eval-nightly.json
+          python -m app.eval.run --split test > eval-nightly.json
           python - <<'PY'
           import json
           report = json.load(open("eval-nightly.json"))

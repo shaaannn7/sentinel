@@ -1,0 +1,43 @@
+ INV-778F4E1D ● phishing-like.eml ● 361 B
+ notice@paypa1-example.test › Urgent verification
+
+ ▲ MALICIOUS   56/100  ████████████▍░░░░░░░░░   confidence: medium (67%)
+
+ Why
+   ! Potential lookalike domain                             +16
+   ✗ DMARC authentication failed                            +15
+   ! SPF authentication failed                              +10
+   ! DKIM authentication failed                             +10
+   ! Credential request language observed.                  +10
+   ! Urgency-based social engineering language detected.    +5
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         none
+ Indicators (4)   hxxps://paypa1-example[.]test/login  ●  +3 more
+
+ Score Breakdown
+ AUTHENTICATION        25 pts  ████████████████████████████████ 
+ DOMAIN                16 pts  ████████████████████░░░░░░░░░░░░ 
+ CONTENT               15 pts  ███████████████████░░░░░░░░░░░░░ 
+
+ All Findings (6)
+ Sev          Pts  Finding                                                                          
+ MEDIUM       +16  Potential lookalike domain: Observed domain paypa1-example.test visually         
+                   resembles protected domain paypal.com (similarity 100%).                         
+ HIGH         +15  DMARC authentication failed: Both SPF and DKIM failed to align with the visible  
+                   RFC5322.From domain under DMARC.                                                 
+ MEDIUM       +10  SPF authentication failed: Receiving MTA recorded SPF=FAIL; sending host IP is   
+                   unauthorized by domain policy.                                                   
+ MEDIUM       +10  DKIM authentication failed: DKIM signature verification failed, indicating       
+                   header/body tampering or key mismatch.                                           
+ MEDIUM       +10  Credential request language observed.: Message solicits password, login, MFA     
+                   code, or credential re-entry.                                                    
+ MEDIUM        +5  Urgency-based social engineering language detected.: Time-pressure phrasing      
+                   tries to rush recipient action without verification.                             
+
+ Indicators (4)
+ Type      Verdict        Rep  Value                               
+ URL       unknown          -  hxxps://paypa1-example[.]test/login 
+ DOMAIN    unknown          -  paypa1-example.test                 
+ DOMAIN    suspicious     48%  example.net                         
+ DOMAIN    unknown          -  mx.example                          

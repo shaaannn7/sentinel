@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import logging
+from typing import Callable
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.metrics import record_investigation_outcome, record_stage_duration
@@ -43,6 +44,20 @@ _VERDICT_RANK = {
 }
 
 
+def _emit_progress(
+    callback: Callable[[str, str, dict], None] | None,
+    event: str,
+    stage: str,
+    payload: dict,
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback(event, stage, payload)
+    except Exception as exc:
+        logger.debug("analysis_progress_callback_failed stage=%s err=%s", stage, type(exc).__name__)
+
+
 class AnalysisOrchestrator:
     """Reusable orchestration facade for API handlers and future workers."""
 
@@ -58,6 +73,7 @@ def run(
     investigation_id: str | None = None,
     db: Session | None = None,
     tenant_id: str | None = None,
+    progress_callback: Callable[[str, str, dict], None] | None = None,
     *,
     _include_brain: bool = True,
 ) -> dict:
@@ -71,6 +87,7 @@ def run(
     stage_records = []
     for function, stage in zip(functions, stage_names, strict=True):
         started = datetime.now(timezone.utc)
+        _emit_progress(progress_callback, "stage_started", stage, {})
         logger.info("analysis_stage_started", extra={"investigation_id": investigation_id, "stage": stage})
         with start_span(
             "sentinel.analysis.stage",
@@ -83,6 +100,13 @@ def run(
                 result = AnalyzerResult(stage=stage, success=False, errors=[str(exc)])
         finished = datetime.now(timezone.utc)
         outcome = "completed" if result.success else "failed"
+        duration_ms = int((finished - started).total_seconds() * 1000)
+        _emit_progress(
+            progress_callback,
+            "stage_completed",
+            stage,
+            {"status": outcome, "duration_ms": duration_ms, "findings": len(result.findings)},
+        )
         record_stage_duration(stage, outcome, (finished - started).total_seconds())
         results.append(result)
         logger.info("analysis_stage_completed", extra={"investigation_id": investigation_id, "stage": stage,
@@ -91,6 +115,7 @@ def run(
         all_findings.extend(result.findings)
         all_evidence.extend(result.evidence)
         stage_records.append((stage, result, started, finished))
+    _emit_progress(progress_callback, "stage_started", "SCORING", {})
     score = calculate(all_findings, len(unique_evidence(all_evidence, namespace=investigation_id)), parsed)
     extra_warnings: list[str] = []
 
@@ -114,7 +139,7 @@ def run(
         if inner_rank > outer_rank or (inner_rank == outer_rank and inner_score.score > score.score):
             merged_score = max(score.score, inner_score.score)
             merged_level = (
-                "LOW" if merged_score < 25 else "MEDIUM" if merged_score < 50 else "HIGH" if merged_score < 75 else "CRITICAL"
+                "LOW" if merged_score < 25 else "MEDIUM" if merged_score < 45 else "HIGH" if merged_score < 70 else "CRITICAL"
             )
             merged_verdict = inner_score.verdict if inner_rank >= outer_rank else score.verdict
             merged_breakdown = {
@@ -136,6 +161,12 @@ def run(
             )
 
     all_evidence = unique_evidence(all_evidence, namespace=investigation_id)
+    _emit_progress(
+        progress_callback,
+        "stage_completed",
+        "SCORING",
+        {"verdict": score.verdict, "score": score.score, "confidence": score.confidence},
+    )
     timeline = build(parsed, results)
 
     # ── Advisory Brain Enrichment Layer ──────────────────────────────────────
@@ -392,6 +423,7 @@ def create_investigation_records(
     initial_status: str = "EXTRACTING",
     request_id: str | None = None,
     queued_at: datetime | None = None,
+    progress_callback: Callable[[str, str, dict], None] | None = None,
 ) -> tuple[Investigation, EmailArtifact]:
     """Create Investigation, EmailArtifact, and all related child records from a ParsedEmail.
 
@@ -439,7 +471,7 @@ def create_investigation_records(
         tenant_id=tenant_id,
         replace_existing=False,
     )
-    run(parsed, investigation_id=investigation_id, db=db, tenant_id=tenant_id)
+    run(parsed, investigation_id=investigation_id, db=db, tenant_id=tenant_id, progress_callback=progress_callback)
     record_investigation_outcome(investigation.status, investigation.verdict, source="sync")
 
     return investigation, artifact

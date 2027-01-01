@@ -1,0 +1,18 @@
+rules:
+  - id: sentinel-gmail-tls-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: >
+      Disabling TLS certificate verification or enabling automatic redirect
+      following in Gmail HTTP clients creates MITM and SSRF bypass risks.
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+    pattern-either:
+      - pattern: httpx.Client(..., verify=False, ...)
+      - pattern: httpx.AsyncClient(..., verify=False, ...)
+      - pattern: httpx.get(..., verify=False, ...)
+      - pattern: httpx.post(..., verify=False, ...)
+      - pattern: httpx.Client(..., follow_redirects=True, ...)
+      - pattern: httpx.AsyncClient(..., follow_redirects=True, ...)
+      - pattern: ssl._create_unverified_context(...)

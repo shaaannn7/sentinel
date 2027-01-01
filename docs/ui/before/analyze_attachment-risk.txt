@@ -1,0 +1,127 @@
+
+╭─────────────────────────────────────────── 🛡️  INVESTIGATION INV-7D9463E2 ───────────────────────────────────────────╮
+│                                                                                                                      │
+│        Subject:  Invoice                                                                                             │
+│         Sender:  billing@example.test                                                                                │
+│        Verdict:   🚨 MALICIOUS                                                                                       │
+│     Risk Score:  [MODERATE] ███████░░░░░░░░░░░░░░░░░ 30/100                                                          │
+│     Confidence:  66.7% (MEDIUM)                                                                                      │
+│         Status:  COMPLETED                                                                                           │
+│      Timestamp:  2026-12-07 08:03:45 UTC                                                                             │
+│        Summary:  Malicious assessment (30/100, medium confidence). 3 evidence-backed finding(s); evidence            │
+│                  completeness 67%. Advisory Brain v2: malicious (70/100, medium confidence).                         │
+│                                                                                                                      │
+╰───────────────────────────────────── UUID: 7d9463e2-3901-4650-a76e-909ed1c28ee5 ─────────────────────────────────────╯
+╭─────────────────── 📊 Score Breakdown ───────────────────╮
+│ ╭────────────────┬─────────┬───────────────────────────╮ │
+│ │ Category       │  Points │ Weight                    │ │
+│ ├────────────────┼─────────┼───────────────────────────┤ │
+│ │ ATTACHMENT     │  25 pts │ ■■■■■■■■■■■■■■■■■■■■■■■■■ │ │
+│ │ CONTENT        │ 5.0 pts │ ■■■■■                     │ │
+│ │ AUTHENTICATION │   0 pts │                           │ │
+│ │ SENDER         │   0 pts │                           │ │
+│ │ URL            │   0 pts │                           │ │
+│ │ DOMAIN         │   0 pts │                           │ │
+│ │ INFRASTRUCTURE │   0 pts │                           │ │
+│ │ HEADER         │   0 pts │                           │ │
+│ │ IP             │   0 pts │                           │ │
+│ ╰────────────────┴─────────┴───────────────────────────╯ │
+╰──────────────────────────────────────────────────────────╯
+╭──────── 🔐 Email Authentication (SPF/DKIM/DMARC) ────────╮
+│ ╭──────────┬────────┬──────────────────────────────────╮ │
+│ │ Protocol │ Result │ Details                          │ │
+│ ├──────────┼────────┼──────────────────────────────────┤ │
+│ │ None     │  N/A   │ No Authentication-Results header │ │
+│ ╰──────────┴────────┴──────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────── 🚨 Evidence-Backed Findings (3) ───────────────────────────────────────────╮
+│ ╭──────┬──────────────┬────────────────────────────────────┬──────────┬────────────────────────────────────────────╮ │
+│ │  #   │   Severity   │ Finding Title                      │   Points │ Description & Evidence Ref                 │ │
+│ ├──────┼──────────────┼────────────────────────────────────┼──────────┼────────────────────────────────────────────┤ │
+│ │  1   │     HIGH     │ Executable extension detected in   │      +20 │ The attachment filename ends with .exe; no │ │
+│ │      │              │ attachment filename.               │          │ execution was performed.                   │ │
+│ │      │              │                                    │          │ Refs: EVD-F4831D54527C                     │ │
+│ │  2   │    MEDIUM    │ Double extension observed in       │      +15 │ Masqueraded dual-extension filename tries  │ │
+│ │      │              │ attachment filename.               │          │ to disguise an executable payload.         │ │
+│ │      │              │                                    │          │ Refs: EVD-F4831D54527C                     │ │
+│ │  3   │      LOW     │ Payment-related request language   │       +5 │ Message involves wire transfers, bank      │ │
+│ │      │              │ observed.                          │          │ accounts, invoices, or gift cards.         │ │
+│ │      │              │                                    │          │ Refs: EVD-A0947A61D491                     │ │
+│ ╰──────┴──────────────┴────────────────────────────────────┴──────────┴────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────────────────── 🌐 Extracted Indicators of Compromise (3) ──────────────────────────────────────╮
+│ ╭───────────┬─────────────────┬───────────────┬────────────────────────────────────────────────────────────────────╮ │
+│ │ Type      │ Threat Verdict  │  Reputation   │ Indicator Value                                                    │ │
+│ ├───────────┼─────────────────┼───────────────┼────────────────────────────────────────────────────────────────────┤ │
+│ │ DOMAIN    │     UNKNOWN     │       -       │ example.test                                                       │ │
+│ │ DOMAIN    │    SUSPICIOUS   │      48%      │ example.net                                                        │ │
+│ │ HASH      │     UNKNOWN     │       -       │ 0def7c7eb38d4010bcb671e24a566daec14890690bf06af36620487ed74d284c   │ │
+│ ╰───────────┴─────────────────┴───────────────┴────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+Traceback (most recent call last):
+  File "/home/shan/.gemini/antigravity-cli/brain/8a865f3b-0eab-4f2b-a9bd-19305e751d34/scratch/s0_capture.py", line 130, 
+in _capture_recorded
+    fn()
+    ~~^^
+  File "/home/shan/.gemini/antigravity-cli/brain/8a865f3b-0eab-4f2b-a9bd-19305e751d34/scratch/s0_capture.py", line 172, 
+in _run_fix
+    cli.print_investigation_report(inv.id)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
+  File "/home/shan/Downloads/Projects/sentinel/apps/api/cli.py", line 686, in print_investigation_report
+    console.print(att_panel)
+    ~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1731, in print
+    extend(render(renderable, render_options))
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1339, in render
+    for render_output in iter_render:
+                         ^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/panel.py", line 229, in __rich_console__
+    lines = console.render_lines(renderable, child_options, style=style)
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1379, in render_lines
+    lines = list(
+        islice(
+    ...<9 lines>...
+        )
+    )
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/segment.py", line 333, in split_and_crop_lines
+    for segment in segments:
+                   ^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1339, in render
+    for render_output in iter_render:
+                         ^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/padding.py", line 97, in __rich_console__
+    lines = console.render_lines(
+        self.renderable, render_options, style=style, pad=True
+    )
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1379, in render_lines
+    lines = list(
+        islice(
+    ...<9 lines>...
+        )
+    )
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/segment.py", line 333, in split_and_crop_lines
+    for segment in segments:
+                   ^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1339, in render
+    for render_output in iter_render:
+                         ^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/table.py", line 488, in __rich_console__
+    widths = self._calculate_column_widths(
+        console, options.update_width(max_width - extra_width)
+    )
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/table.py", line 530, in _calculate_column_widths
+    self._measure_column(console, options, column) for column in columns
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/table.py", line 740, in _measure_column
+    for cell in self._get_cells(console, column._index, column):
+                ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/table.py", line 675, in _get_cells
+    cell_style = get_style(column.style or "")
+  File "/tmp/sentinel-venv/lib/python3.14/site-packages/rich/console.py", line 1496, in get_style
+    raise errors.MissingStyle(
+        f"Failed to get style {name!r}; {error}"
+    ) from None
+rich.errors.MissingStyle: Failed to get style '#708090 font-mono'; unable to parse 'font-mono' as color; 'font-mono' is 
+not a valid color
+

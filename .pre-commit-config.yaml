@@ -42,3 +42,8 @@ repos:
         language: fail
         entry: "Do not commit .env secrets or SQLite database files (.db/.sqlite)."
         files: '(^|/)\.env($|\.(?!example$))|\.(db|sqlite|sqlite3)$'
+      - id: forbid-gmail-oauth-secrets
+        name: Forbid committing Gmail OAuth client/token JSON files
+        language: fail
+        entry: "Do not commit Gmail OAuth credentials or tokens (gmail_client.json / gmail_tokens.json)."
+        files: '(^|/)(gmail_client|gmail_tokens|gmail_metadata)\.json$'

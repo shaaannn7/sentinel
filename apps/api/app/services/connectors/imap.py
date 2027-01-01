@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 import imaplib
 import logging
+import select
 import ssl
 import threading
 import time
@@ -168,20 +169,19 @@ def _run_idle_probe(client: imaplib.IMAP4_SSL, wait_seconds: float) -> None:
     if wait_seconds <= 0:
         return
     try:
-        import select
-
         tag = client._new_tag()
         client.send(tag + b" IDLE\r\n")
         resp = client.readline()
         if not resp.startswith(b"+"):
             return
-        # Check readiness before calling BufferedReader.readline() so a quiet mailbox
-        # never raises TimeoutError and permanently poisons Python's BufferedReader.
-        has_pending = hasattr(client.sock, "pending") and client.sock.pending() > 0
-        if has_pending or (client.sock is not None and select.select([client.sock], [], [], wait_seconds)[0]):
-            _ = client.readline()
+        sock = getattr(client, "sock", None)
+        has_pending = bool(sock is not None and hasattr(sock, "pending") and sock.pending() > 0)
+        if sock is not None and not has_pending:
+            # Wait via select() rather than lowering sock timeout before readline():
+            # Python <=3.13 imaplib reads through SocketIO, which fails permanently after a timeout.
+            select.select([sock], [], [], wait_seconds)
         client.send(b"DONE\r\n")
-        for _ in range(5):
+        for _ in range(16):
             line = client.readline()
             if not line or line.startswith(tag):
                 break

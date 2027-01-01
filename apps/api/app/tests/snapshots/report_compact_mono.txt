@@ -1,0 +1,17 @@
+ INV-SNAP0001 ● phishing-like.eml ● 2.1 KB   analyzed in 0.42 s
+ notice@paypa1-example.test › Urgent verification hxxps://evil[.]...
+
+ ▲ MALICIOUS   87/100  ████████████▏░   confidence: high (88%)
+
+ Why
+   ✗ Finding #1: SPF/DKIM/DMARC anomaly                     +30
+   ! Finding #2: SPF/DKIM/DMARC anomaly                     +25
+   ! Finding #3: SPF/DKIM/DMARC anomaly                     +20
+   +2 more, see --full
+────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         mx1.corp.example → inbox.corp.example  2 hops ● 4.0 s
+ Attachments      invoice.pdf.exe (suspicious)
+ Indicators (1)   hxxps://203[.]0[.]113[.]9/login
+
+ ▸ sentinel view INV-SNAP0001 --full    ▸ sentinel explain --inv INV-SNAP0001

@@ -1,0 +1,18 @@
+rules:
+  - id: sentinel-gmail-broad-oauth-scope
+    languages: [python]
+    severity: ERROR
+    message: >
+      Google OAuth mail scopes broader than gmail.readonly violate the
+      read-only Gmail CLI design contract.
+    metadata:
+      category: security
+      cwe: "CWE-250: Execution with Unnecessary Privileges"
+    patterns:
+      - pattern-either:
+          - pattern: '"$SCOPE"'
+      - metavariable-regex:
+          metavariable: $SCOPE
+          regex: ^https://(mail\.google\.com/?|www\.googleapis\.com/auth/gmail\.(modify|compose|send|insert|labels|settings\..*))$
+      - pattern-not-inside: |
+          _WRITE_OR_BROAD_MAIL_SCOPES = ...

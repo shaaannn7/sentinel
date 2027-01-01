@@ -1,0 +1,55 @@
+usage: sentinel [-h] [--version] [--theme THEME] [--border BORDER]
+                [--no-banner] [--color {auto,always,never}] [--no-animation]
+                [--no-pager] [--raw] [--defang] [-q] [--verbose] [--debug]
+                COMMAND ...
+
+SENTINEL v0.4.0 - Evidence-first email threat detection for SOC investigations
+
+positional arguments:
+  COMMAND
+    analyze             Analyze an .eml file
+    list                List recent investigations
+    view                View a stored investigation
+    status              Show system status and posture
+    dashboard           Show system status and posture
+    themes              List available themes
+    interactive         Launch interactive shell
+    doctor              Check environment, DB, providers, and terminal
+    tui                 Launch full-screen Textual TUI (optional extra)
+    completion          Print shell completion script
+    config              Manage CLI configuration
+    serve               Start FastAPI server
+    watch               Watch a directory for .eml files
+    brain               Manage ML brain
+    explain             Explain an investigation or .eml file
+    inbox               Fetch and analyze IMAP inbox
+
+options:
+  -h, --help            show this help message and exit
+  --version             show program's version number and exit
+  --theme THEME         Theme: default, light, high-contrast, mono, neon
+  --border BORDER       Border style: rounded, heavy, double, minimal, ascii,
+                        none
+  --no-banner           Suppress startup banner
+  --color {auto,always,never}
+                        Color mode
+  --no-animation, --reduced-motion
+                        Disable animations
+  --no-pager            Disable pager for long output
+  --raw, --no-defang    Show raw URLs/IPs without defanging
+  --defang              Defang URLs and IPs (default)
+  -q, --quiet           Minimal output
+  --verbose             Verbose output
+  --debug               Show tracebacks on error
+
+Examples:
+  sentinel analyze email.eml
+  sentinel analyze email.eml --full --exit-code
+  sentinel list -n 10 --output plain
+  sentinel doctor
+
+Exit codes (with --exit-code on analyze):
+  0  completed, benign
+  1  error
+  2  completed, suspicious
+  3  completed, malicious

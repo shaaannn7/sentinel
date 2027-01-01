@@ -42,6 +42,7 @@ nav:
           - Database Saturation: operations/runbooks/db-saturation.md
           - Security Incident Response: operations/runbooks/security-incident.md
   - Mail Connectors:
+      - Gmail CLI (Read-Only OAuth): integrations/gmail.md
       - Microsoft 365 Graph: connectors/microsoft-365.md
       - Google Workspace Gmail: connectors/google-workspace.md
       - IMAP Read-Only Polling: connectors/imap.md

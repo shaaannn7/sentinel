@@ -1,0 +1,16 @@
+ INV-D6C818DD ● phishing-like.eml ● 361 B   analyzed in 0.03 s
+ notice@paypa1-example.test › Urgent verification
+
+ ▲ MALICIOUS   56/100  ████████████▍░░░░░░░░░   confidence: medium (67%)
+
+ Why
+   ! Potential lookalike domain                             +16
+   ✗ DMARC authentication failed                            +15
+   ! SPF authentication failed                              +10
+   +3 more, see --full
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Authentication   SPF ✗ fail   DKIM ✗ fail   DMARC ✗ fail
+ Delivery         none
+ Indicators (4)   hxxps://paypa1-example[.]test/login  ●  +3 more
+
+ ▸ sentinel view INV-D6C818DD --full    ▸ sentinel explain --inv INV-D6C818DD

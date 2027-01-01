@@ -30,3 +30,4 @@ from app.models.outbound import (  # noqa
     OutboundDeliveryLog,
     OutboundIntegration,
 )
+from app.models.gmail import GmailAccount  # noqa

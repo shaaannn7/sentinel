@@ -1,0 +1,7 @@
+ Verdict       Score  ID            When     Sender                Subject                          
+ ✓ BENIGN         17  INV-5402D609  0s ago   billing@example.com   Invoice                          
+ ▲ MALICIOUS      56  INV-778F4E1D  0s ago   notice@paypa1-examp…  Urgent verification              
+ ▲ MALICIOUS      56  INV-D6C818DD  0s ago   notice@paypa1-examp…  Urgent verification              
+ ✓ BENIGN          0  INV-0A8206CE  0s ago   notices@example.com   Team update                      
+ ▲ MALICIOUS      30  INV-DFA326EE  0s ago   billing@example.test  Invoice                          
+ ✓ BENIGN          0  INV-8F19A666  1s ago   unknown               Hello                            

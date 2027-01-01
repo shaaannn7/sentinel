@@ -1,0 +1,5 @@
+ ● SENTINEL Watch  /home/shan/Downloads/Projects/senti...
+ Scanned: 2   Threats: 1   Suspicious: 0   Safe: 1
+────────────────────────────────────────────────────────────────────────────────
+ [01:15:08] ✓ BENIGN       0/100  benign.eml
+ [01:15:02] ▲ MALICIOUS   56/100  phishing-like.eml
