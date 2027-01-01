@@ -5,8 +5,10 @@ from __future__ import annotations
 from email.utils import parseaddr
 import re
 
+from app.core.config import settings
 from app.services.analysis.evidence import evidence
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
+from app.services.email_parser.auth_verify import run_live_auth_checks, verify_arc_seal_chain
 from app.services.email_parser.domains import registrable_domain
 from app.services.email_parser.headers import get_trusted_authserv_ids, parse_authentication_results
 from app.services.email_parser.models import ParsedEmail
@@ -91,8 +93,8 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
                     "AUTHENTICATION",
                     "Authentication-Results",
                     f"{protocol}=unverified",
-                    f"{protocol} claim ({state}) from untrusted authserv-id '{authserv_id or 'none'}' was ignored.",
-                    {**details, "authserv_id": authserv_id, "trusted": False, "raw_result": state.lower()},
+                    f"{protocol} claim ({state}) claimed by message (untrusted authserv-id '{authserv_id or 'none'}'; zero scoring benefit).",
+                    {**details, "authserv_id": authserv_id, "trusted": False, "raw_result": state.lower(), "label": "claimed by message"},
                 )
             )
             result.evidence.append(ev)
@@ -115,19 +117,38 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
     dkim_passed = observed["DKIM"]["result"] == "PASS"
     dmarc_passed = observed["DMARC"]["result"] == "PASS"
     trusted_authserv_ids = get_trusted_authserv_ids()
+    arc_seal_cv = verify_arc_seal_chain(parsed.headers)
     arc_passed = False
-    for arc_raw in _header_values(parsed, "ARC-Authentication-Results"):
-        arc_results = parse_authentication_results(
-            arc_raw,
-            trusted_authserv_ids=trusted_authserv_ids,
-            skip_arc_index=True,
-        )
-        if any(
-            item.trusted and item.protocol in {"DMARC", "DKIM"} and item.result == "pass"
-            for item in arc_results
-        ):
-            arc_passed = True
-            break
+    if arc_seal_cv in (None, "pass"):
+        for arc_raw in _header_values(parsed, "ARC-Authentication-Results"):
+            arc_results = parse_authentication_results(
+                arc_raw,
+                trusted_authserv_ids=trusted_authserv_ids,
+                skip_arc_index=True,
+            )
+            if any(
+                item.trusted and item.protocol in {"DMARC", "DKIM"} and item.result == "pass"
+                for item in arc_results
+            ):
+                arc_passed = True
+                break
+    elif arc_seal_cv == "fail":
+        result.warnings.append("ARC-Seal chain validation reported cv=fail; ARC mitigation withheld")
+
+    live_checks: dict[str, dict] = {}
+    if settings.AUTH_LIVE_DNS_ENABLED:
+        live_checks = run_live_auth_checks(parsed, boundary_ip=sending_ip)
+        for proto, info in live_checks.items():
+            live_ev = evidence(
+                EvidenceItem(
+                    "AUTHENTICATION",
+                    "Live DNS Auth Verification",
+                    f"{proto}={info['result'].lower()}",
+                    f"Live {proto} check ({info['checked_at']}): {info['result']} — {info['reason']} {info['note']}",
+                    dict(info),
+                )
+            )
+            result.evidence.append(live_ev)
     has_forward_hdr = bool(_header_values(parsed, "Resent-From") or _header_values(parsed, "X-Forwarded-For"))
     has_list_unsubscribe = bool(_header_values(parsed, "List-Unsubscribe"))
 
@@ -223,5 +244,7 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
         "alignment": alignment,
         "forwarded_mitigated": forwarded_mitigated,
         "esp_aligned": esp_aligned,
+        "arc_seal_cv": arc_seal_cv,
+        "live_checks": live_checks,
     }
     return result

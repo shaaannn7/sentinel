@@ -65,6 +65,7 @@ class ParsedEmail(BaseModel):
     hops: list[ReceivedHop] = Field(default_factory=list)
     html_smuggling_cues: list[str] = Field(default_factory=list)
     attached_emails: list[ParsedEmail] = Field(default_factory=list)
+    raw_bytes: Optional[bytes] = Field(default=None, exclude=True)
 
 
 ParsedEmail.model_rebuild()

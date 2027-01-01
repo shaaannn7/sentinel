@@ -379,4 +379,5 @@ def parse_email(
         hops=hops,
         html_smuggling_cues=html_smuggling_cues,
         attached_emails=attached_emails,
+        raw_bytes=raw_bytes,
     )
