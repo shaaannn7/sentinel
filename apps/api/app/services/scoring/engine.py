@@ -26,27 +26,23 @@ def calculate(findings: list[FindingDraft], evidence_count: int, parsed) -> Scor
     capped = {category: min(value, CATEGORY_CAPS.get(category, 15)) for category, value in raw.items()}
     breakdown = {category: capped.get(category, 0) for category in CATEGORY_CAPS}
     score = min(100.0, float(sum(breakdown.values())))
-    level = "LOW" if score < 25 else "MEDIUM" if score < 50 else "HIGH" if score < 75 else "CRITICAL"
-
-    strong_technical_count = sum(
-        1 for f in findings if f.category in _HIGH_SIGNAL_TECH_CATEGORIES and f.points >= 10
-    )
-    high_severity_single = any(
-        f.points >= 18 and f.category in {"DOMAIN", "URL", "ATTACHMENT"} for f in findings
-    )
-    social = sum(1 for f in findings if f.category == "CONTENT" and f.points >= 5) >= 1
-    major = sum(1 for f in findings if f.points >= 10) >= 3
-
+    # Derive severity level and verdict from one monotonic score scale so a higher
+    # score can never produce a safer verdict.
     if evidence_count == 0 or (not parsed.headers and not parsed.plain_body and not parsed.indicators):
         verdict = "INCONCLUSIVE"
-    elif (major and strong_technical_count >= 2) or (high_severity_single and strong_technical_count >= 2):
+        level = "LOW"
+    elif score >= 70:
         verdict = "MALICIOUS"
-    elif (strong_technical_count >= 2 and social) or (high_severity_single and social):
+        level = "CRITICAL"
+    elif score >= 45:
         verdict = "PHISHING"
+        level = "HIGH"
     elif score >= 25:
         verdict = "SUSPICIOUS"
+        level = "MEDIUM"
     else:
         verdict = "BENIGN"
+        level = "LOW"
 
     completeness_parts = [
         bool(parsed.headers),

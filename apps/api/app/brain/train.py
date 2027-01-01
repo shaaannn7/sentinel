@@ -20,8 +20,6 @@ Options
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import logging
 import sys
 import time
@@ -136,7 +134,6 @@ def main(argv=None):
 
 def _smoke_test():
     """Quick smoke check: run brain on all fixture .eml files."""
-    import sys
     from pathlib import Path
     fixtures_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
     if not fixtures_dir.exists():

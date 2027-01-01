@@ -67,8 +67,9 @@ def test_phase7_migration_round_trip(tmp_path: Path, monkeypatch):
     engine.dispose()
 
 
-def test_hard_case_rules_and_benign_fp_resilience():
+def test_hard_case_rules_and_benign_fp_resilience(monkeypatch):
     """Verify homoglyph, anchor mismatch, HTML smuggling, QR, callback, and forwarded/marketing FP defenses."""
+    monkeypatch.setattr(settings, "TRUSTED_AUTHSERV_IDS", "mx.test,mx.alumni.test")
     # 1. Unicode Cyrillic homoglyph
     msg_homo = EmailMessage()
     msg_homo["From"] = "Security <alert@p\u0430ypal-auth.test>"

@@ -1,5 +1,7 @@
 """Pydantic models for email parsing output."""
 
+from __future__ import annotations
+
 from typing import Optional
 from pydantic import BaseModel, Field
 
@@ -18,6 +20,7 @@ class Attachment(BaseModel):
     is_suspicious: bool = False
     magic_bytes: Optional[str] = None
     smuggling_indicators: list[str] = Field(default_factory=list)
+    form_indicators: list[str] = Field(default_factory=list)
 
 
 class Indicator(BaseModel):
@@ -31,6 +34,8 @@ class AuthenticationResult(BaseModel):
     protocol: str  # SPF, DKIM, DMARC
     result: str    # pass, fail, neutral, none, softfail
     details: dict = Field(default_factory=dict)
+    authserv_id: Optional[str] = None
+    trusted: bool = False
 
 
 class ReceivedHop(BaseModel):
@@ -59,3 +64,7 @@ class ParsedEmail(BaseModel):
     auth_results: list[AuthenticationResult] = Field(default_factory=list)
     hops: list[ReceivedHop] = Field(default_factory=list)
     html_smuggling_cues: list[str] = Field(default_factory=list)
+    attached_emails: list[ParsedEmail] = Field(default_factory=list)
+
+
+ParsedEmail.model_rebuild()

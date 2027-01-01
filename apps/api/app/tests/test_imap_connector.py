@@ -191,7 +191,7 @@ def _fake_tls_imap_server(tmp_path: Path):
                             tls_sock.sendall(f"{tag} NO No such UID\r\n".encode("ascii"))
                         else:
                             hdr = f"* {uid_val} FETCH (UID {uid_val} BODY[] {{{len(eml)}}}\r\n".encode("ascii")
-                            tls_sock.sendall(hdr + eml + b"\r\n)\r\n" + f"{tag} OK FETCH completed\r\n".encode("ascii"))
+                            tls_sock.sendall(hdr + eml + b")\r\n" + f"{tag} OK FETCH completed\r\n".encode("ascii"))
                     else:
                         tls_sock.sendall(f"{tag} BAD Unsupported UID subcommand\r\n".encode("ascii"))
                 else:

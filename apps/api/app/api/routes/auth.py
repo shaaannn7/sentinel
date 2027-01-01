@@ -21,7 +21,7 @@ from app.core.auth import (
     get_current_user,
 )
 from app.core.config import settings
-from app.core.limiter import limiter
+from app.core.limiter import limiter, rate_limit_ip_key_func
 from app.core.permissions import get_permissions_for_role, require_permission
 from app.db.session import get_db
 from app.db.tenant import TenantRepository, set_postgres_tenant_context
@@ -351,7 +351,7 @@ def _issue_user_session(
 
 
 @router.post("/login", response_model=TokenSessionResponse)
-@limiter.limit(settings.RATE_LIMIT_UPLOAD)
+@limiter.limit(settings.RATE_LIMIT_UPLOAD, key_func=rate_limit_ip_key_func)
 def login_local_user(
     request: Request,
     response: Response,
@@ -452,7 +452,7 @@ def login_local_user(
 
 
 @router.post("/refresh", response_model=TokenSessionResponse)
-@limiter.limit(settings.RATE_LIMIT_UPLOAD)
+@limiter.limit(settings.RATE_LIMIT_UPLOAD, key_func=rate_limit_ip_key_func)
 def refresh_session(
     request: Request,
     response: Response,

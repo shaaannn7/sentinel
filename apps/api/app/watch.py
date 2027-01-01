@@ -27,13 +27,12 @@ import time
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Set, Optional
+from typing import Set
 
 # ── Rich imports ─────────────────────────────────────────────────────────────
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
-from rich.text import Text
 from rich import box
 
 console = Console()

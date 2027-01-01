@@ -169,6 +169,16 @@ RULE_CATALOG: dict[str, RuleDefinition] = {
         "HTML smuggling payload indicators detected in attachment",
         "Attached HTML/SVG file contains JavaScript payload assembly cues (atob/Blob/createObjectURL/data URI).",
     ),
+    "ATT-ACTIVE-MARKUP": RuleDefinition(
+        "ATT-ACTIVE-MARKUP", "ATTACHMENT", 10, "MEDIUM",
+        "Active HTML or SVG markup attachment detected",
+        "Attached .html, .htm, or .svg file renders active browser markup when opened locally.",
+    ),
+    "ATT-CREDENTIAL-FORM": RuleDefinition(
+        "ATT-CREDENTIAL-FORM", "ATTACHMENT", 25, "HIGH",
+        "Credential form or active script detected in HTML/SVG attachment",
+        "Attached HTML/SVG markup contains password input fields, external form actions, or inline script handlers.",
+    ),
     # Content & Social Engineering Cues
     "CNT-URGENCY": RuleDefinition(
         "CNT-URGENCY", "CONTENT", 5, "MEDIUM",
@@ -184,6 +194,16 @@ RULE_CATALOG: dict[str, RuleDefinition] = {
         "CNT-CREDENTIALS", "CONTENT", 10, "MEDIUM",
         "Credential request language observed.",
         "Message solicits password, login, MFA code, or credential re-entry.",
+    ),
+    "CNT-CREDENTIAL-LINK": RuleDefinition(
+        "CNT-CREDENTIAL-LINK", "CONTENT", 25, "MEDIUM",
+        "Account/password expiry pretext paired with external link",
+        "Message warns of password expiry or requests account verification alongside a link to an external domain.",
+    ),
+    "CNT-FREEMAIL-PAYMENT": RuleDefinition(
+        "CNT-FREEMAIL-PAYMENT", "CONTENT", 25, "MEDIUM",
+        "Payment or wire-transfer request from free-mail provider",
+        "Message solicits a payment, wire transfer, gift card, or invoice settlement from a public free-mail address.",
     ),
     "CNT-PAYMENT": RuleDefinition(
         "CNT-PAYMENT", "CONTENT", 5, "LOW",

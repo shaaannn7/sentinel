@@ -20,6 +20,15 @@ PROTECTED_DOMAINS = {
     "office.com",
     "okta.com",
 }
+_OFFICIAL_BRAND_DOMAINS: dict[str, frozenset[str]] = {
+    "paypal": frozenset({"paypal.com", "paypal.co.uk", "paypal.in", "paypal.de", "paypal.fr", "paypal.com.au", "paypal.ca"}),
+    "microsoft": frozenset({"microsoft.com", "microsoft.co.uk", "microsoft.de", "microsoft.ca", "microsoft.com.au", "office.com", "office365.com", "outlook.com", "live.com"}),
+    "google": frozenset({"google.com", "google.co.in", "google.co.uk", "google.de", "google.fr", "google.ca", "google.co.jp", "google.com.au", "google.es", "google.it", "gmail.com"}),
+    "apple": frozenset({"apple.com", "apple.co.uk", "apple.de", "apple.fr", "apple.ca", "apple.com.au", "apple.co.jp", "icloud.com"}),
+    "amazon": frozenset({"amazon.com", "amazon.in", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.es", "amazon.it", "amazon.ca", "amazon.co.jp", "amazon.com.au"}),
+    "office": frozenset({"office.com", "office365.com"}),
+    "okta": frozenset({"okta.com"}),
+}
 COMMON_MULTI_TLDS = {"co.uk", "com.au", "co.jp", "co.in", "org.uk"}
 
 # Common Cyrillic & Greek visual confusables + ASCII leet substitutions
@@ -86,35 +95,54 @@ def domain_parts(hostname: str) -> dict:
 
 
 def _match_protected_brand(host: str, protected: set[str]) -> tuple[str | None, float, bool]:
-    """Compare raw & visual-skeleton segments of host against protected brand stems."""
+    """Compare host against protected brands, requiring a concrete deception trick."""
     parts = domain_parts(host)
     reg = parts["registrable_domain"]
     raw_stem = reg.split(".", 1)[0]
     norm_stem = raw_stem[4:] if raw_stem.startswith("xn--") else raw_stem
     first_token = norm_stem.split("-", 1)[0]
-    candidates = {
-        first_token,
-        norm_stem,
-        _to_skeleton(first_token),
-        _to_skeleton(norm_stem),
-        _to_skeleton(raw_stem).split("-", 1)[0],
-    }
+    tokens = [t for t in norm_stem.split("-") if t]
     has_non_ascii_or_idn = parts["non_ascii"] or parts["punycode"]
 
     best_target: str | None = None
     best_score = 0.0
     for known in protected:
-        if reg == known:
-            continue
         known_label = known.split(".", 1)[0].replace("-", "")
-        for cand in candidates:
-            if not cand:
-                continue
-            alt = cand.replace("i", "l") if "i" in cand else cand
-            for probe in (cand, alt):
-                score = SequenceMatcher(None, probe, known_label).ratio()
-                if abs(len(probe) - len(known_label)) <= 2 and score >= 0.78 and score > best_score:
+        official_set = _OFFICIAL_BRAND_DOMAINS.get(known_label, frozenset({known}))
+        if reg == known or reg in official_set:
+            continue
+
+        # Trick 1: Non-ASCII / Unicode confusable or IDN punycode label resembling brand
+        if has_non_ascii_or_idn:
+            for cand in (norm_stem, first_token, _to_skeleton(norm_stem), _to_skeleton(first_token)):
+                if not cand:
+                    continue
+                score = SequenceMatcher(None, cand, known_label).ratio()
+                if abs(len(cand) - len(known_label)) <= 2 and score >= 0.78 and score > best_score:
                     best_target, best_score = known, score
+            continue
+
+        # Trick 2: Exact visual/leet substitution (0->o, 1->l, rn->m, vv->w, ii->u)
+        matched_trick_score = 0.0
+        for tok in (norm_stem, first_token, *tokens):
+            if not tok or tok == known_label:
+                continue
+            skel = _to_skeleton(tok)
+            if skel == known_label:
+                matched_trick_score = 1.0
+                break
+            # Trick 3: Brand stem embedded inside a longer compound/hyphenated label (e.g. paypal-verify)
+            if len(tok) > len(known_label) and (known_label in tok or known_label in skel):
+                matched_trick_score = max(matched_trick_score, 0.92)
+                continue
+            # Trick 4: Exact adjacent transposition (same multiset of chars, e.g. aplep)
+            if len(tok) == len(known_label) and sorted(tok) == sorted(known_label) and tok != known_label:
+                matched_trick_score = max(matched_trick_score, 0.85)
+                continue
+
+        if matched_trick_score > best_score:
+            best_target, best_score = known, matched_trick_score
+
     return best_target, best_score, has_non_ascii_or_idn
 
 

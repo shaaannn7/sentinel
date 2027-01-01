@@ -17,9 +17,8 @@ Rules are additive — each group contributes independently.
 from __future__ import annotations
 
 import re
-import socket
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List
 from urllib.parse import urlparse
 
 # ---------------------------------------------------------------------------

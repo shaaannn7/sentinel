@@ -18,7 +18,7 @@ from app.models.email_artifact import (
 from app.models.investigation import Investigation
 from app.models.tenant import DEFAULT_TENANT_ID
 from app.services.email_parser.models import ParsedEmail
-from app.services.analysis.models import AnalyzerResult
+from app.services.analysis.models import AnalyzerResult, ScoreResult
 from app.services.analysis.evidence import unique_evidence
 from app.services.analysis.stages import InvestigationStatus
 from app.services.analyzers.authentication import analyze as auth_analyze
@@ -28,12 +28,19 @@ from app.services.analyzers.domains import analyze as domain_analyze
 from app.services.analyzers.ips import analyze as ip_analyze
 from app.services.analyzers.attachments import analyze as attachment_analyze
 from app.services.analyzers.content import analyze as content_analyze
-from app.services.scoring.engine import calculate
+from app.services.scoring.engine import CATEGORY_CAPS, calculate
 from app.services.timeline.builder import build
 
 logger = logging.getLogger(__name__)
 ANALYSIS_STAGES = ("AUTHENTICATION_ANALYSIS", "HEADER_ANALYSIS", "URL_ANALYSIS", "DOMAIN_ANALYSIS",
                    "IP_ANALYSIS", "ATTACHMENT_ANALYSIS", "CONTENT_ANALYSIS", "SCORING", "TIMELINE")
+_VERDICT_RANK = {
+    "INCONCLUSIVE": 0,
+    "BENIGN": 1,
+    "SUSPICIOUS": 2,
+    "PHISHING": 3,
+    "MALICIOUS": 4,
+}
 
 
 class AnalysisOrchestrator:
@@ -51,6 +58,8 @@ def run(
     investigation_id: str | None = None,
     db: Session | None = None,
     tenant_id: str | None = None,
+    *,
+    _include_brain: bool = True,
 ) -> dict:
     """Analyze one already-parsed email. Parsing is intentionally performed once by the caller."""
     functions = (auth_analyze, header_analyze, url_analyze, domain_analyze, ip_analyze, attachment_analyze, content_analyze)
@@ -82,28 +91,79 @@ def run(
         all_findings.extend(result.findings)
         all_evidence.extend(result.evidence)
         stage_records.append((stage, result, started, finished))
+    score = calculate(all_findings, len(unique_evidence(all_evidence, namespace=investigation_id)), parsed)
+    extra_warnings: list[str] = []
+
+    # Independently analyze attached message/rfc822 emails and retain the worst verdict/score.
+    for inner_idx, inner_parsed in enumerate(getattr(parsed, "attached_emails", []) or [], start=1):
+        inner_out = run(inner_parsed, investigation_id=None, db=None, _include_brain=False)
+        inner_score: ScoreResult = inner_out["score"]
+        label = inner_parsed.subject or inner_parsed.from_addr or f"attachment #{inner_idx}"
+        for ev in inner_out["evidence"]:
+            ev_meta = dict(ev.metadata or {})
+            ev_meta["attached_email_index"] = inner_idx
+            ev_meta["attached_email_subject"] = inner_parsed.subject
+            ev.metadata = ev_meta
+            all_evidence.append(ev)
+        for f in inner_out["findings"]:
+            f.title = f"[Attached email] {f.title}"
+            f.description = f"[Attached email: {label}] {f.description}"
+            all_findings.append(f)
+        outer_rank = _VERDICT_RANK.get(score.verdict, 0)
+        inner_rank = _VERDICT_RANK.get(inner_score.verdict, 0)
+        if inner_rank > outer_rank or (inner_rank == outer_rank and inner_score.score > score.score):
+            merged_score = max(score.score, inner_score.score)
+            merged_level = (
+                "LOW" if merged_score < 25 else "MEDIUM" if merged_score < 50 else "HIGH" if merged_score < 75 else "CRITICAL"
+            )
+            merged_verdict = inner_score.verdict if inner_rank >= outer_rank else score.verdict
+            merged_breakdown = {
+                cat: min(CATEGORY_CAPS.get(cat, 15), max(score.breakdown.get(cat, 0), inner_score.breakdown.get(cat, 0)))
+                for cat in CATEGORY_CAPS
+            }
+            extra_warnings.append(
+                f"Attached email '{label}' escalated verdict from {score.verdict} ({score.score:.0f}/100) "
+                f"to {merged_verdict} ({merged_score:.0f}/100)."
+            )
+            score = ScoreResult(
+                score=merged_score,
+                level=merged_level,
+                verdict=merged_verdict,
+                confidence=score.confidence if _VERDICT_RANK.get(score.verdict, 0) > inner_rank else inner_score.confidence,
+                completeness=max(score.completeness, inner_score.completeness),
+                breakdown=merged_breakdown,
+                score_version=score.score_version,
+            )
+
     all_evidence = unique_evidence(all_evidence, namespace=investigation_id)
-    score = calculate(all_findings, len(all_evidence), parsed)
     timeline = build(parsed, results)
 
     # ── Advisory Brain Enrichment Layer ──────────────────────────────────────
     brain_result = None
-    try:
-        from app.brain.orchestrator import Brain
-        brain_result = Brain.analyse(parsed, score, investigation_id=investigation_id)
-    except Exception as _brain_exc:
-        logger.warning("brain_layer_skipped: %s", _brain_exc)
+    if _include_brain:
+        try:
+            from app.brain.orchestrator import Brain
+            from app.models.tenant import DEFAULT_TENANT_ID
+            brain_result = Brain.analyse(
+                parsed,
+                score,
+                investigation_id=investigation_id,
+                tenant_id=tenant_id or DEFAULT_TENANT_ID,
+            )
+        except Exception as _brain_exc:
+            logger.warning("brain_layer_skipped: %s", _brain_exc)
     # ────────────────────────────────────────────────────────────────────────
 
+    combined_warnings = [w for r in results for w in r.warnings] + extra_warnings
     if db and investigation_id:
         _persist(db, investigation_id, all_evidence, all_findings, timeline, score, stage_records,
-                 [w for r in results for w in r.warnings] + [e for r in results for e in r.errors],
+                 combined_warnings + [e for r in results for e in r.errors],
                  brain_result=brain_result, tenant_id=tenant_id)
     return {"results": results, "evidence": all_evidence, "findings": all_findings,
             "score": score, "timeline": timeline, "stage_records": stage_records,
             "brain_result": brain_result,
             "brain": brain_result.report if brain_result else {},
-            "warnings": [w for r in results for w in r.warnings],
+            "warnings": combined_warnings,
             "errors": [e for r in results for e in r.errors]}
 
 
@@ -246,8 +306,13 @@ def sync_parsed_artifact_children(
             tenant_id=tenant_id,
             investigation_id=investigation.id,
             protocol=auth.protocol,
-            result=auth.result,
-            details=auth.details,
+            result=auth.result if getattr(auth, "trusted", False) else "unverified",
+            details={
+                **dict(auth.details or {}),
+                "authserv_id": getattr(auth, "authserv_id", None),
+                "trusted": bool(getattr(auth, "trusted", False)),
+                "raw_result": auth.result,
+            },
         )
         for auth in parsed.auth_results
     ])

@@ -53,17 +53,11 @@ export function defangTextUrls(text: string): string {
   return text.replace(URL_RE, (match) => defangUrl(match));
 }
 
-export function sanitizeAndDefangHtml(rawHtml: string): string {
-  if (!rawHtml) return '';
+let domPurifyHookRegistered = false;
 
-  if (typeof window === 'undefined') {
-    return rawHtml
-      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-      .replace(/on\w+="[^"]*"/gi, '');
-  }
-
-  try {
-    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+function ensureDomPurifyHook(): void {
+  if (domPurifyHookRegistered || typeof window === 'undefined') return;
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.tagName === 'A') {
       const origHref = node.getAttribute('href') || '';
       node.removeAttribute('href');
@@ -82,6 +76,19 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
       }
     }
   });
+  domPurifyHookRegistered = true;
+}
+
+export function sanitizeAndDefangHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+
+  if (typeof window === 'undefined') {
+    return rawHtml
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/on\w+="[^"]*"/gi, '');
+  }
+
+  ensureDomPurifyHook();
 
   return DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS: [
@@ -148,10 +155,7 @@ export function sanitizeAndDefangHtml(rawHtml: string): string {
       'formaction',
     ],
     RETURN_TRUSTED_TYPE: false,
-    });
-  } finally {
-    DOMPurify.removeAllHooks();
-  }
+  });
 }
 
 export function buildSandboxedEmailSrcDoc(

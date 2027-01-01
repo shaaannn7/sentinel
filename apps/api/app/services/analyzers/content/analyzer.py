@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from email.utils import parseaddr
 import re
+from urllib.parse import urlparse
 
 from app.services.analysis.evidence import evidence, safe_excerpt
 from app.services.analysis.models import AnalyzerResult, EvidenceItem
@@ -23,12 +25,17 @@ RULES = (
     ),
     (
         "CNT-CREDENTIALS",
-        re.compile(r"\b(verify|confirm|provide|enter|re-verify).{0,40}(password|login|credential|security code|one[- ]time code|mfa)\b", re.I),
+        re.compile(
+            r"\b((?:verify|confirm|validate|update|provide|enter|re-verify).{0,40}"
+            r"(?:password|login|credential|security code|one[- ]time code|mfa|account)"
+            r"|password\s+(?:is\s+about\s+to\s+|will\s+)?expir(?:es?|ing|ed))\b",
+            re.I,
+        ),
         "credentials",
     ),
     (
         "CNT-PAYMENT",
-        re.compile(r"\b(gift cards?|wire transfer|payment|invoice|bank account|bank routing)\b", re.I),
+        re.compile(r"\b(gift cards?|wire transfer|payment|invoice|bank account|bank routing|ach transfer)\b", re.I),
         "payment",
     ),
     (
@@ -37,6 +44,33 @@ RULES = (
         "reset",
     ),
 )
+
+_CRED_LINK_PRETEXT_RE = re.compile(
+    r"\b(password\s+(?:is\s+about\s+to\s+|will\s+)?expir(?:es?|ing|ed)|"
+    r"(?:verify|confirm|validate|re-verify)\s+(?:your\s+)?(?:account|password|login|credentials?|identity)|"
+    r"password\s+reset|reset\s+your\s+password)\b",
+    re.I,
+)
+_PAYMENT_PRETEXT_RE = re.compile(
+    r"\b(gift cards?|wire transfer|urgent\s+payment|payment|invoice|bank account|bank routing|ach transfer)\b",
+    re.I,
+)
+_FREEMAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "outlook.com",
+    "hotmail.com", "live.com", "msn.com", "aol.com", "icloud.com", "me.com",
+    "proton.me", "protonmail.com", "gmx.com", "mail.com", "yandex.com", "zoho.com",
+    "fastmail.com",
+})
+
+
+def _domain_of(addr: str | None) -> str | None:
+    email_val = parseaddr(addr or "")[1]
+    return email_val.rsplit("@", 1)[1].lower().rstrip(".") if "@" in email_val else None
+
+
+def _registrable(domain: str) -> str:
+    parts = [p for p in domain.lower().strip(".").split(".") if p]
+    return ".".join(parts[-2:]) if len(parts) >= 2 else domain.lower()
 
 _QR_CUE_RE = re.compile(r"\b(scan.{0,45}qr\s*code|qr\s*code.{0,45}(camera|smartphone|verify|mfa|2fa|login))\b", re.I)
 _QR_CONTEXT_RE = re.compile(r"\b(password|mfa|2fa|authenticator|login|verify|re-verify|token|expires)\b", re.I)
@@ -49,8 +83,14 @@ _CALLBACK_PRETEXT_RE = re.compile(
 
 def _is_esp_aligned_bulk(parsed: ParsedEmail) -> bool:
     has_list_unsub = any(h.name.lower() == "list-unsubscribe" for h in parsed.headers)
-    dkim_pass = any(a.protocol.upper() == "DKIM" and a.result.upper() == "PASS" for a in parsed.auth_results)
-    dmarc_pass = any(a.protocol.upper() == "DMARC" and a.result.upper() == "PASS" for a in parsed.auth_results)
+    dkim_pass = any(
+        getattr(a, "trusted", False) and a.protocol.upper() == "DKIM" and a.result.upper() == "PASS"
+        for a in parsed.auth_results
+    )
+    dmarc_pass = any(
+        getattr(a, "trusted", False) and a.protocol.upper() == "DMARC" and a.result.upper() == "PASS"
+        for a in parsed.auth_results
+    )
     return has_list_unsub and dkim_pass and dmarc_pass
 
 
@@ -129,5 +169,48 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
             result.evidence.append(ev_cb)
             result.findings.append(make_finding("CNT-CALLBACK", [ev_cb], "content"))
 
-    result.data = {"rules_evaluated": len(RULES) + 3, "content_available": bool(text)}
+    # Contextual escalation: password expiry / account verification paired with external link
+    from_domain = _domain_of(parsed.from_addr)
+    from_reg = _registrable(from_domain) if from_domain else None
+    if not esp_bulk:
+        cred_link_match = _CRED_LINK_PRETEXT_RE.search(text)
+        if cred_link_match:
+            external_urls: list[str] = []
+            for ind in parsed.indicators:
+                if ind.type != "URL":
+                    continue
+                host = (urlparse(ind.normalized_value).hostname or "").lower().rstrip(".")
+                if not host:
+                    continue
+                if not from_reg or _registrable(host) != from_reg:
+                    external_urls.append(ind.normalized_value)
+            if external_urls:
+                ev_cl = evidence(
+                    EvidenceItem(
+                        "CONTENT",
+                        "plain-text body",
+                        safe_excerpt(text[max(0, cred_link_match.start() - 40) : cred_link_match.end() + 80]),
+                        f"Credential/account-expiry wording paired with external link ({external_urls[0]}).",
+                        {"rule_id": "CNT-CREDENTIAL-LINK", "external_url": external_urls[0]},
+                    )
+                )
+                result.evidence.append(ev_cl)
+                result.findings.append(make_finding("CNT-CREDENTIAL-LINK", [ev_cl], "content"))
+
+        # Contextual escalation: payment / wire-transfer request from a free-mail provider
+        payment_match = _PAYMENT_PRETEXT_RE.search(text)
+        if payment_match and from_reg and from_reg in _FREEMAIL_DOMAINS:
+            ev_fp = evidence(
+                EvidenceItem(
+                    "CONTENT",
+                    "plain-text body",
+                    safe_excerpt(text[max(0, payment_match.start() - 40) : payment_match.end() + 80]),
+                    f"Payment request ({payment_match.group(0)}) sent from free-mail domain {from_reg}.",
+                    {"rule_id": "CNT-FREEMAIL-PAYMENT", "from_domain": from_reg},
+                )
+            )
+            result.evidence.append(ev_fp)
+            result.findings.append(make_finding("CNT-FREEMAIL-PAYMENT", [ev_fp], "content"))
+
+    result.data = {"rules_evaluated": len(RULES) + 5, "content_available": bool(text)}
     return result

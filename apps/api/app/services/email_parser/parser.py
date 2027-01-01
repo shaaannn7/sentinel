@@ -94,7 +94,61 @@ def _validate_mime_tree(msg: Message, max_depth: int, max_parts: int, deadline: 
                         stack.append((child, depth + 1))
 
 
-def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEmail:
+def _extract_attached_emails(
+    msg: Message,
+    *,
+    effective_depth: int,
+    nested_depth: int,
+    deadline: float,
+    max_attached: int = 5,
+    max_nested_depth: int = 3,
+) -> list[ParsedEmail]:
+    """Iteratively locate direct message/rfc822 parts and parse them independently within bounds."""
+    if nested_depth >= max_nested_depth:
+        return []
+    attached: list[ParsedEmail] = []
+    stack: list[Message] = []
+    if msg.is_multipart():
+        payload = msg.get_payload()
+        if isinstance(payload, list):
+            stack.extend(reversed([child for child in payload if isinstance(child, Message)]))
+    while stack and len(attached) < max_attached:
+        _check_deadline(deadline)
+        part = stack.pop()
+        if part.get_content_type().lower() == "message/rfc822":
+            inner_payload = part.get_payload()
+            inner_bytes: bytes | None = None
+            if isinstance(inner_payload, list) and inner_payload and isinstance(inner_payload[0], Message):
+                try:
+                    inner_bytes = inner_payload[0].as_bytes()
+                except Exception:
+                    inner_bytes = None
+            elif isinstance(inner_payload, (bytes, bytearray)):
+                inner_bytes = bytes(inner_payload)
+            elif isinstance(inner_payload, str):
+                inner_bytes = inner_payload.encode("utf-8", errors="replace")
+            if inner_bytes:
+                attached.append(
+                    parse_email(
+                        inner_bytes,
+                        max_mime_depth=max(1, effective_depth - 1),
+                        _nested_depth=nested_depth + 1,
+                    )
+                )
+            continue
+        if part.is_multipart():
+            child_payload = part.get_payload()
+            if isinstance(child_payload, list):
+                stack.extend(reversed([child for child in child_payload if isinstance(child, Message)]))
+    return attached
+
+
+def parse_email(
+    raw_bytes: bytes,
+    max_mime_depth: int | None = None,
+    *,
+    _nested_depth: int = 0,
+) -> ParsedEmail:
     """Perform deterministic parsing of an .eml payload.
 
     Delegates to sub-modules for headers, body, URLs, and attachments.
@@ -209,12 +263,20 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
                 normalized_value=att.sha256
             ))
 
-    # 5. Parse structured header data
+    # 5. Parse structured header data across ALL Authentication-Results headers
     hops = parse_received_hops(headers)
     auth_results = []
-    auth_header = get_header(headers, "Authentication-Results")
-    if auth_header:
-        auth_results = parse_authentication_results(auth_header)
+    for hdr in headers:
+        if hdr.name.lower() == "authentication-results" and hdr.value:
+            auth_results.extend(parse_authentication_results(hdr.value))
+
+    # 5b. Parse attached message/rfc822 emails independently (bounded count & nesting depth)
+    attached_emails = _extract_attached_emails(
+        msg,
+        effective_depth=effective_depth,
+        nested_depth=_nested_depth,
+        deadline=deadline,
+    )
 
     # 6. Build final result
     return ParsedEmail(
@@ -234,4 +296,5 @@ def parse_email(raw_bytes: bytes, max_mime_depth: int | None = None) -> ParsedEm
         auth_results=auth_results,
         hops=hops,
         html_smuggling_cues=html_smuggling_cues,
+        attached_emails=attached_emails,
     )

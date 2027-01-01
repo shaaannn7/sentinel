@@ -66,10 +66,48 @@ def parse_received_hops(headers: list[EmailHeader]) -> list[ReceivedHop]:
     return hops
 
 
-def parse_authentication_results(auth_header: str) -> list[AuthenticationResult]:
-    """Parse Authentication-Results header value into structured results."""
+def get_trusted_authserv_ids() -> frozenset[str]:
+    """Return normalized receiving-MTA authserv-id values configured via TRUSTED_AUTHSERV_IDS."""
+    from app.core.config import settings
+
+    raw = settings.TRUSTED_AUTHSERV_IDS or ""
+    return frozenset(
+        item.strip().lower().rstrip(".")
+        for item in raw.split(",")
+        if item.strip()
+    )
+
+
+def extract_authserv_id(auth_header: str, *, skip_arc_index: bool = False) -> Optional[str]:
+    """Extract RFC 8601 authserv-id from an Authentication-Results or ARC-Authentication-Results header."""
+    if not auth_header or ";" not in auth_header:
+        return None
+    segments = [seg.strip() for seg in auth_header.split(";")]
+    prefix = segments[1] if (skip_arc_index and len(segments) >= 3 and segments[0].lower().startswith("i=")) else segments[0]
+    # Remove RFC 5322 comments like "(example note)" before reading the leading token.
+    prefix = re.sub(r"\([^)]*\)", " ", prefix).strip()
+    if not prefix:
+        return None
+    token = prefix.split()[0].strip('"').strip("'").lower().rstrip(".")
+    return token or None
+
+
+def parse_authentication_results(
+    auth_header: str,
+    *,
+    trusted_authserv_ids: frozenset[str] | set[str] | None = None,
+) -> list[AuthenticationResult]:
+    """Parse Authentication-Results header value and mark trust strictly by authserv-id."""
     if not auth_header:
         return []
+    trusted_ids = (
+        get_trusted_authserv_ids()
+        if trusted_authserv_ids is None
+        else frozenset(item.strip().lower().rstrip(".") for item in trusted_authserv_ids if item.strip())
+    )
+    authserv_id = extract_authserv_id(auth_header)
+    is_trusted = bool(authserv_id and authserv_id in trusted_ids)
+
     results = []
     # Match common patterns: spf=pass, dkim=pass, dmarc=pass
     details = {key.lower(): value.strip("()") for key, value in _AUTH_DETAIL_RE.findall(auth_header)}
@@ -80,6 +118,8 @@ def parse_authentication_results(auth_header: str) -> list[AuthenticationResult]
                 protocol=protocol_upper,
                 result=result.lower(),
                 details=details.copy(),
+                authserv_id=authserv_id,
+                trusted=is_trusted,
             ))
     return results
 

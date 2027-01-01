@@ -232,8 +232,8 @@ export default function BrainAndDriftPage() {
           }
         />
 
-        <Banner tone="warning" title="Held-out evaluation notice">
-          Measured on a test set, not a guarantee of real-world accuracy. Ensemble verdicts always combine deterministic email authentication rules with classifier scores and threat memory.
+        <Banner tone="warning" title="Experimental ML — held-out evaluation notice">
+          Experimental synthetic-trained advisory model. Measured on a test set, not a guarantee of real-world accuracy. Deterministic email authentication and rule checks remain authoritative until validated on real mail against a TF-IDF baseline.
         </Banner>
 
         <Page.Body>

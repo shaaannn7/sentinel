@@ -146,15 +146,34 @@ def test_unified_error_model_across_status_codes(monkeypatch, tmp_path):
 
 
 def test_rate_limit_key_distinguishes_long_tokens_and_enforces_429(monkeypatch, tmp_path):
-    """Rate limiter hashes full tokens (no 32-char prefix collision) and returns 429 with Retry-After."""
+    """Unverified headers share IP bucket; verified tokens hash in full without prefix collision."""
+    from app.core.limiter import set_verified_rate_limit_key
+
+    unverified_a = SimpleNamespace(
+        headers={"authorization": "Bearer random-unverified-token-A"},
+        client=SimpleNamespace(host="127.0.0.1"),
+        state=SimpleNamespace(),
+    )
+    unverified_b = SimpleNamespace(
+        headers={"authorization": "Bearer random-unverified-token-B"},
+        client=SimpleNamespace(host="127.0.0.1"),
+        state=SimpleNamespace(),
+    )
+    assert rate_limit_key_func(unverified_a) == "ip:127.0.0.1"  # type: ignore[arg-type]
+    assert rate_limit_key_func(unverified_b) == "ip:127.0.0.1"  # type: ignore[arg-type]
+
     req_a = SimpleNamespace(
         headers={"authorization": "Bearer snt_shared_prefix_0123456789_TOKEN_A"},
         client=SimpleNamespace(host="127.0.0.1"),
+        state=SimpleNamespace(),
     )
     req_b = SimpleNamespace(
         headers={"authorization": "Bearer snt_shared_prefix_0123456789_TOKEN_B"},
         client=SimpleNamespace(host="127.0.0.1"),
+        state=SimpleNamespace(),
     )
+    set_verified_rate_limit_key(req_a, "snt_shared_prefix_0123456789_TOKEN_A")  # type: ignore[arg-type]
+    set_verified_rate_limit_key(req_b, "snt_shared_prefix_0123456789_TOKEN_B")  # type: ignore[arg-type]
     key_a = rate_limit_key_func(req_a)  # type: ignore[arg-type]
     key_b = rate_limit_key_func(req_b)  # type: ignore[arg-type]
     assert key_a != key_b

@@ -221,8 +221,8 @@ test.describe('SENTINEL Stage 8 Comprehensive Console E2E & Visual Regression', 
     }
 
     // 3. Queue URL filter state + visual snapshot + j/k/Enter keyboard navigation
-    await page.goto('/investigations?verdict=suspicious&mailbox=stage8-phish.example');
-    await expect(page.locator('#filter-verdict')).toHaveValue('suspicious');
+    await page.goto('/investigations?verdict=phishing&mailbox=stage8-phish.example');
+    await expect(page.locator('#filter-verdict')).toHaveValue('phishing');
     await expect(page.locator('#filter-mailbox')).toHaveValue('stage8-phish.example');
     await expect(page.getByText('Stage8 Alert: Confirm Corporate Credentials').first()).toBeVisible({ timeout: 10_000 });
 
@@ -302,7 +302,7 @@ test.describe('SENTINEL Stage 8 Comprehensive Console E2E & Visual Regression', 
       mask: snapshotMasks(page),
     });
 
-    await page.goto('/investigations?verdict=suspicious&mailbox=stage8-phish.example');
+    await page.goto('/investigations?verdict=phishing&mailbox=stage8-phish.example');
     await expect(page.getByText('Stage8 Alert: Confirm Corporate Credentials').first()).toBeVisible({ timeout: 10_000 });
     await runAxeAndOverflowAudit(page, 'queue-mobile-390');
 

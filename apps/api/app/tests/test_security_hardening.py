@@ -2,7 +2,6 @@ import hashlib
 import json
 import secrets
 import pytest
-from pathlib import Path
 from email.message import EmailMessage
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -11,7 +10,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
 from app.core.config import validate_runtime_security
-from app.core.auth import AuthUser, UserRole, require_viewer, require_analyst, require_admin
 from app.core.logging import SanitizingFilter
 from app.db.base import Base
 from app.db.session import get_db
@@ -25,7 +23,7 @@ from app.services.threat_intel import (
     resolve_and_validate_hostname,
 )
 from app.services.outbound.http_client import pin_url_to_resolved_ip
-from app.brain.ml.classifier import BrainClassifier, META_PATH, MODEL_PATH
+from app.brain.ml.classifier import META_PATH, MODEL_PATH
 
 
 def create_test_db():

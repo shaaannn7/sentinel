@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 from typing import Any
 
@@ -50,10 +51,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", choices=("val", "test"), default="test")
     parser.add_argument("--variants", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--out", default="", help="Optional path to write JSON evaluation report.")
     args = parser.parse_args(argv)
 
     result = run_benchmark(variants=args.variants, split=args.split, seed=args.seed)
-    print(json.dumps(result, indent=2))
+    serialized = json.dumps(result, indent=2)
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(serialized + "\n", encoding="utf-8")
+    print(serialized)
     return 0
 
 

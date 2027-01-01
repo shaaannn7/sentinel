@@ -52,14 +52,23 @@ def extract_bodies(
     html: Optional[str] = None
 
     if msg.is_multipart():
+        stack: list[Message] = [msg]
         part_count = 0
-        for part in msg.walk():
+        while stack:
             if deadline is not None and time.monotonic() > deadline:
                 raise ValueError("Email body parsing exceeded time limit")
+            part = stack.pop(0)
             part_count += 1
             if part_count > max_parts:
                 break
+            # Do not let attached message/rfc822 bodies overwrite outer message content.
+            if part is not msg and part.get_content_type().lower() == "message/rfc822":
+                continue
             if part.is_multipart():
+                payload = part.get_payload()
+                if isinstance(payload, list):
+                    children = [child for child in payload if isinstance(child, Message)]
+                    stack = children + stack
                 continue
             if not _is_safe_payload(part):
                 continue
@@ -67,9 +76,9 @@ def extract_bodies(
             if len(content.encode("utf-8", errors="ignore")) > _MAX_BODY_SIZE:
                 content = content[: _MAX_BODY_SIZE]
             ctype = part.get_content_type()
-            if ctype == "text/plain":
+            if ctype == "text/plain" and plain is None:
                 plain = content
-            elif ctype == "text/html":
+            elif ctype == "text/html" and html is None:
                 html = content
     else:
         if _is_safe_payload(msg):
@@ -184,3 +193,20 @@ def detect_html_smuggling_cues(raw_html: str) -> list[str]:
         return []
     sample = raw_html[:524288]
     return [name for name, pat in _HTML_SMUGGLING_PATTERNS if pat.search(sample)]
+
+
+_HTML_CREDENTIAL_FORM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("password_input", re.compile(r"""(?i)<input\b[^>]*\btype\s*=\s*["']?password\b""")),
+    ("external_form_action", re.compile(r"""(?i)<form\b[^>]*\baction\s*=\s*["']?(?:https?://|//|data:)""")),
+    ("inline_script", re.compile(r"(?i)<script\b")),
+    ("inline_event_handler", re.compile(r"""(?i)\bon(?:load|error|submit|click|focus|mouseover)\s*=""")),
+    ("svg_foreign_object", re.compile(r"(?i)<foreignobject\b")),
+)
+
+
+def detect_html_credential_form_cues(raw_html: str) -> list[str]:
+    """Statically inspect bounded HTML/SVG attachment markup for credential forms and active scripts."""
+    if not raw_html:
+        return []
+    sample = raw_html[:524288]
+    return [name for name, pat in _HTML_CREDENTIAL_FORM_PATTERNS if pat.search(sample)]

@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 import time
 import zipfile
@@ -52,6 +53,23 @@ logger = logging.getLogger(__name__)
 MODEL_DIR = Path(__file__).resolve().parent
 MODEL_PATH = MODEL_DIR / BUNDLED_MODEL_FILENAME
 META_PATH = MODEL_DIR / "model_meta.json"
+RUNTIME_MODEL_FILENAME = "runtime_model.skops"
+RUNTIME_META_FILENAME = "runtime_model_meta.json"
+
+
+def runtime_model_path() -> Path:
+    """Return separate writable runtime artifact path so retraining never corrupts the bundled pinned model."""
+    configured = settings.ML_RUNTIME_MODEL_PATH.strip()
+    if configured:
+        return Path(configured)
+    return Path(settings.UPLOAD_DIR) / "brain" / RUNTIME_MODEL_FILENAME
+
+
+def meta_path_for(model_path: Path) -> Path:
+    """Return metadata sidecar path paired with a bundled or runtime model artifact."""
+    if model_path.name == RUNTIME_MODEL_FILENAME:
+        return model_path.with_name(RUNTIME_META_FILENAME)
+    return model_path.with_name("model_meta.json")
 
 LABEL_NAMES = {0: "BENIGN", 1: "SUSPICIOUS", 2: "PHISHING", 3: "MALICIOUS"}
 MODEL_VERSION = "sentinel-brain-ml-v2"
@@ -168,10 +186,12 @@ def train(
     y: np.ndarray,
     test_size: float = 0.15,
     verbose: bool = True,
+    target_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Train the stacked ensemble on (X, y).
-    Saves model + metadata and returns an evaluation report dict.
+    Writes to a staged runtime artifact, validates loading before atomic swap,
+    and never overwrites the bundled manifest-pinned model.skops.
     """
     from app.brain.features import FEATURE_NAMES
     if X.ndim != 2 or X.shape[1] != len(FEATURE_NAMES):
@@ -234,14 +254,29 @@ def train(
         "train_time_seconds": round(elapsed, 2),
     }
 
-    # Persist compressed skops archive (no pickle) and cryptographic metadata
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    sio.dump(pipe, MODEL_PATH, compression=zipfile.ZIP_DEFLATED, compresslevel=9)
-    finalize_model_metadata(meta, MODEL_PATH, META_PATH)
+    # Persist compressed skops archive (no pickle) to a staged runtime path and
+    # verify integrity + schema loading BEFORE atomically swapping it in.
+    final_model_path = target_path if target_path is not None else runtime_model_path()
+    final_meta_path = meta_path_for(final_model_path)
+    final_model_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_model_path = final_model_path.with_name(f".{final_model_path.name}.{secrets.token_hex(6)}.tmp")
+    tmp_meta_path = final_meta_path.with_name(f".{final_meta_path.name}.{secrets.token_hex(6)}.tmp")
+    try:
+        sio.dump(pipe, tmp_model_path, compression=zipfile.ZIP_DEFLATED, compresslevel=9)
+        finalize_model_metadata(meta, tmp_model_path, tmp_meta_path)
+        # Validate candidate before swapping (enforce its own hash, not the bundled pin).
+        BrainClassifier(model_path=tmp_model_path, _meta_path=tmp_meta_path, _skip_bundled_pin=True)
+        os.replace(tmp_model_path, final_model_path)
+        os.replace(tmp_meta_path, final_meta_path)
+    except Exception:
+        for p in (tmp_model_path, tmp_meta_path):
+            if p.exists():
+                p.unlink(missing_ok=True)
+        raise
 
     if verbose:
         logger.info("brain.ml.train: accuracy=%.4f macro_f1=%.4f saved=%s sha256=%s",
-                    meta["accuracy"], meta["macro_f1"], MODEL_PATH, meta["model_sha256"][:12])
+                    meta["accuracy"], meta["macro_f1"], final_model_path, meta["model_sha256"][:12])
 
     return meta
 
@@ -282,12 +317,38 @@ class BrainClassifier:
 
     _instance: Optional["BrainClassifier"] = None
 
-    def __init__(self, model_path: Path = MODEL_PATH) -> None:
-        self._path = model_path
+    def __init__(
+        self,
+        model_path: Optional[Path] = None,
+        *,
+        _meta_path: Optional[Path] = None,
+        _skip_bundled_pin: bool = False,
+    ) -> None:
+        self._explicit_path = model_path is not None
+        self._meta_path_override = _meta_path
+        self._skip_bundled_pin = _skip_bundled_pin
         self._pipe: Optional[Pipeline] = None
         self._meta: Dict[str, Any] = {}
         self._sha256: str = ""
         self._version: str = MODEL_VERSION
+        self._last_retrain_error: Optional[str] = None
+
+        if model_path is not None:
+            self._path = model_path
+            self._load()
+            return
+
+        rt_path = runtime_model_path()
+        if not settings.ML_MODEL_SHA256.strip() and rt_path.exists() and meta_path_for(rt_path).exists():
+            try:
+                self._path = rt_path
+                self._load()
+                return
+            except Exception as exc:
+                logger.error("brain.ml: runtime model %s rejected (%s); falling back to bundled pinned model", rt_path, exc)
+                self._last_retrain_error = str(exc)
+
+        self._path = MODEL_PATH
         self._load()
 
     @classmethod
@@ -297,7 +358,7 @@ class BrainClassifier:
         return cls._instance
 
     def _load(self) -> None:
-        meta_path = self._path.with_name("model_meta.json")
+        meta_path = self._meta_path_override or meta_path_for(self._path)
         if not self._path.exists():
             raise FileNotFoundError(f"ML model artifact is missing: {self._path}")
         if self._path.suffix.lower() != ".skops":
@@ -318,7 +379,12 @@ class BrainClassifier:
             )
 
         pinned_hash = settings.ML_MODEL_SHA256.strip()
-        if not pinned_hash and self._path.resolve() == MODEL_PATH.resolve() and BUNDLED_MODEL_SHA256:
+        if (
+            not pinned_hash
+            and not self._skip_bundled_pin
+            and self._path.resolve() == MODEL_PATH.resolve()
+            and BUNDLED_MODEL_SHA256
+        ):
             pinned_hash = BUNDLED_MODEL_SHA256
         if pinned_hash and not secrets.compare_digest(actual_hash, pinned_hash):
             raise ValueError(
@@ -445,12 +511,31 @@ class BrainClassifier:
     def meta(self) -> Dict[str, Any]:
         return dict(self._meta)
 
+    @property
+    def last_retrain_error(self) -> Optional[str]:
+        return self._last_retrain_error
+
     def retrain(self, n_per_class: int = 3000) -> Dict[str, Any]:
-        """Retrain from fresh synthetic data and reload."""
+        """Retrain to a separate runtime artifact, validate it, and keep the previous model on failure."""
         from app.brain.training.data_generator import generate_dataset
-        X, y = generate_dataset(n_per_class=n_per_class)
-        result = train(X, y, verbose=True)
-        self._load()
+
+        rt_path = runtime_model_path()
+        try:
+            X, y = generate_dataset(n_per_class=n_per_class)
+            result = train(X, y, verbose=True, target_path=rt_path)
+            candidate = BrainClassifier(model_path=rt_path, _skip_bundled_pin=True)
+        except Exception as exc:
+            self._last_retrain_error = str(exc)
+            logger.error("brain.ml.retrain failed; keeping previous active model (%s): %s", self._sha256[:12], exc)
+            raise
+
+        self._path = candidate._path
+        self._meta_path_override = None
+        self._skip_bundled_pin = True
+        self._pipe = candidate._pipe
         self._meta = result
+        self._sha256 = candidate._sha256
+        self._version = candidate._version
+        self._last_retrain_error = None
         BrainClassifier._instance = self
         return result

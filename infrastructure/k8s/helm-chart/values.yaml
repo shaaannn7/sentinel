@@ -135,6 +135,8 @@ postgres:
   user: sentinel
   database: sentinel
   password: ""
+  appUser: sentinel_app
+  appPassword: ""
   securityContext:
     runAsNonRoot: true
     runAsUser: 70

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 
 from fastapi import Request, Response
@@ -11,22 +12,70 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.core.auth import _extract_token
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 
+def _is_trusted_proxy(remote_host: str) -> bool:
+    raw = (settings.TRUSTED_PROXY_IPS or "").strip()
+    if not raw or not remote_host:
+        return False
+    try:
+        remote_ip = ipaddress.ip_address(remote_host)
+    except ValueError:
+        return False
+    for entry in raw.split(","):
+        candidate = entry.strip()
+        if not candidate:
+            continue
+        try:
+            if "/" in candidate:
+                if remote_ip in ipaddress.ip_network(candidate, strict=False):
+                    return True
+            elif remote_ip == ipaddress.ip_address(candidate):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def rate_limit_ip_key_func(request: Request) -> str:
+    """Derive rate-limit key strictly from client IP, honoring forwarded headers only from trusted proxies."""
+    remote_host = get_remote_address(request) or "127.0.0.1"
+    if _is_trusted_proxy(remote_host):
+        headers = getattr(request, "headers", None) or {}
+        forwarded_for = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For") or ""
+        if forwarded_for:
+            hops = [h.strip() for h in forwarded_for.split(",") if h.strip()]
+            for hop in reversed(hops):
+                if not _is_trusted_proxy(hop):
+                    return f"ip:{hop}"
+            if hops:
+                return f"ip:{hops[0]}"
+        real_ip = (headers.get("x-real-ip") or headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            return f"ip:{real_ip}"
+    return f"ip:{remote_host}"
+
+
+def set_verified_rate_limit_key(request: Request | None, raw_token: str | None) -> None:
+    """Attach a hashed rate-limit bucket key to request.state only after credential verification."""
+    if request is None or not raw_token:
+        return
+    digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()[:24]
+    request.state.verified_rate_limit_key = f"key:{digest}"
+
+
 def rate_limit_key_func(request: Request) -> str:
-    """Derive rate-limit key from SHA-256 of authenticated credential or remote IP address."""
-    token = _extract_token(
-        x_api_key=request.headers.get("x-api-key"),
-        authorization=request.headers.get("authorization"),
-    )
-    if token:
-        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
-        return f"key:{digest}"
-    return f"ip:{get_remote_address(request) or '127.0.0.1'}"
+    """Derive rate-limit key from a verified credential hash, falling back to remote IP.
+
+    Unverified client headers (e.g. random X-API-Key/Bearer tokens) never mint fresh buckets.
+    """
+    verified = getattr(getattr(request, "state", None), "verified_rate_limit_key", None)
+    if isinstance(verified, str) and verified:
+        return verified
+    return rate_limit_ip_key_func(request)
 
 
 # Use Redis-backed counters whenever REDIS_URL is configured; fallback to in-memory otherwise.
@@ -70,4 +119,10 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> Res
     )
 
 
-__all__ = ["limiter", "rate_limit_exceeded_handler", "rate_limit_key_func"]
+__all__ = [
+    "limiter",
+    "rate_limit_exceeded_handler",
+    "rate_limit_ip_key_func",
+    "rate_limit_key_func",
+    "set_verified_rate_limit_key",
+]

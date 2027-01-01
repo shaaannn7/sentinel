@@ -70,6 +70,31 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
         if not ext:
             result.findings.append(make_finding("ATT-NO-EXT", [ev], "attachments"))
         smuggling = list(getattr(attachment, "smuggling_indicators", []) or [])
+        form_cues = list(getattr(attachment, "form_indicators", []) or [])
+        is_active_markup = (
+            ext in {"html", "htm", "svg"}
+            or (attachment.mime_type or "").lower() in {"text/html", "image/svg+xml"}
+            or (attachment.magic_bytes or "") in {"HTML", "SVG"}
+        )
+        if is_active_markup:
+            result.findings.append(
+                make_finding(
+                    "ATT-ACTIVE-MARKUP",
+                    [ev],
+                    "attachments",
+                    description_override=f"Attachment {attachment.filename} contains active browser markup (.{ext or 'markup'}); no code was executed.",
+                )
+            )
+        if form_cues:
+            result.findings.append(
+                make_finding(
+                    "ATT-CREDENTIAL-FORM",
+                    [ev],
+                    "attachments",
+                    description_override=f"Static HTML/SVG inspection found credential form or script cues in {attachment.filename}: {', '.join(form_cues)}.",
+                    confidence="HIGH",
+                )
+            )
         if smuggling:
             result.findings.append(
                 make_finding(
@@ -87,6 +112,7 @@ def analyze(parsed: ParsedEmail) -> AnalyzerResult:
                 "mime_type": attachment.mime_type,
                 "size": attachment.size,
                 "smuggling_indicators": smuggling,
+                "form_indicators": form_cues,
             }
         )
     result.data = {"attachments": data}
